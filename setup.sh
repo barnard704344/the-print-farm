@@ -4,6 +4,7 @@
 
 set -Eeuo pipefail
 umask 077
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 SETUP_ARGS=("$@")
@@ -100,6 +101,8 @@ case "$SCRIPT_DIR" in
         fail "The installation path contains characters that systemd cannot safely encode"
         ;;
 esac
+[[ -d /run/systemd/system ]] || \
+    fail "Native setup requires a running systemd host; use the documented Docker installation in containers"
 [[ -f "$HELPER_SOURCE" ]] || fail "Missing helper source: ${HELPER_SOURCE}"
 [[ -f "${SCRIPT_DIR}/requirements.txt" ]] || fail "Run setup.sh from a complete repository checkout"
 
@@ -112,7 +115,7 @@ esac
 # helper has been replaced with the version that starts the transient unit
 # directly.
 if [[ "${FARM_SETUP_TRANSIENT_UNIT:-0}" != "1" ]] && \
-   ! runuser -u root -- true >/dev/null 2>&1; then
+   command -v runuser >/dev/null 2>&1 && ! runuser -u root -- true >/dev/null 2>&1; then
     command -v systemd-run >/dev/null 2>&1 || \
         fail "systemd-run is required to complete an update from the web interface"
     info "Continuing setup in a privileged transient systemd unit..."
@@ -313,20 +316,24 @@ if ! $SKIP_PACKAGES; then
     info "Installing system dependencies..."
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    if ! apt-get install -y -qq \
-        python3 python3-venv python3-pip apache2 sudo git ca-certificates iproute2 util-linux \
-        libapache2-mod-proxy-html isc-dhcp-client openssl >/dev/null 2>&1; then
-        apt-get install -y -qq \
-            python3 python3-venv python3-pip apache2 sudo git ca-certificates iproute2 util-linux \
-            isc-dhcp-client openssl >/dev/null
-    fi
+    # Include source-build prerequisites for machines without Python wheels,
+    # notably 32-bit Raspberry Pi OS. proxy_http/wstunnel ship with apache2;
+    # the optional proxy-html rewriting module is not used by this application.
+    SYSTEM_PACKAGES=(
+        python3 python3-venv python3-pip python3-dev
+        build-essential libjpeg-dev zlib1g-dev libwebp-dev libfreetype6-dev
+        apache2 systemd sudo git ca-certificates iproute2 util-linux passwd hostname
+        isc-dhcp-client openssl
+    )
+    apt-get install -y -qq --no-install-recommends "${SYSTEM_PACKAGES[@]}"
     unset DEBIAN_FRONTEND
     ok "System dependencies installed"
 else
     info "Skipping system package installation"
 fi
 
-for command in python3 apache2ctl systemctl systemd-analyze systemd-run git flock runuser visudo; do
+for command in python3 apache2ctl a2enmod systemctl systemd-analyze systemd-run \
+    git flock runuser sudo visudo ip ss dhclient openssl getent groupadd useradd hostname awk; do
     command -v "$command" >/dev/null || fail "Required command not found: ${command}"
 done
 python3 - <<'PY'
@@ -365,8 +372,12 @@ else
 from src.main import main
 from src.web import create_app
 from src.bambu_obico import BambuObicoBridge
+from PIL import features
 import websocket
 
+missing = [name for name in ("jpg", "zlib", "webp", "freetype2") if not features.check(name)]
+if missing:
+    raise SystemExit("Pillow is missing required image support: " + ", ".join(missing))
 print("Application, Bambu LAN and Obico dependencies imported successfully")
 PY
     ok "Python environment ready"
@@ -382,8 +393,8 @@ mkdir -p \
 validate_port() {
     local value=$1
     local label=$2
-    [[ "$value" =~ ^[0-9]+$ ]] || fail "${label} must be an integer"
-    ((value >= 1 && value <= 65535)) || fail "${label} must be between 1 and 65535"
+    [[ "$value" =~ ^[0-9]{1,5}$ ]] || fail "${label} must be an integer with at most five digits"
+    ((10#$value >= 1 && 10#$value <= 65535)) || fail "${label} must be between 1 and 65535"
 }
 
 publish_config_link() {
@@ -444,6 +455,7 @@ if [[ ! -f "$CONFIG_PATH" ]]; then
         read -r -p "    LDAPS port [636]: " AD_PORT
         AD_PORT="${AD_PORT:-636}"
         validate_port "$AD_PORT" "LDAPS port"
+        AD_PORT="$((10#$AD_PORT))"
         read -r -p "    Base DN (e.g. DC=example,DC=local): " AD_BASE_DN
         [[ -n "$AD_BASE_DN" ]] || fail "Base DN is required"
         read -r -p "    Bind user DN: " AD_BIND_USER
@@ -462,6 +474,7 @@ if [[ ! -f "$CONFIG_PATH" ]]; then
     read -r -p "  Backend web port [5000]: " WEB_PORT
     WEB_PORT="${WEB_PORT:-5000}"
     validate_port "$WEB_PORT" "Backend web port"
+    WEB_PORT="$((10#$WEB_PORT))"
     ((WEB_PORT >= 1024)) || fail "Backend web port must be 1024 or greater"
 
     NEW_ORCA_API_KEY="$("${SCRIPT_DIR}/venv/bin/python" -c \
@@ -667,9 +680,10 @@ PY
     ok "Existing configuration is valid"
 fi
 
-WEB_PORT="$("${SCRIPT_DIR}/venv/bin/python" - <<PY
+WEB_PORT="$(FARM_CONFIG_PATH="$CONFIG_PATH" "${SCRIPT_DIR}/venv/bin/python" - <<'PY'
+import os
 from src.config_store import load_config
-config = load_config(${CONFIG_PATH@Q})
+config = load_config(os.environ["FARM_CONFIG_PATH"])
 print(int(config.get("web", {}).get("port", 5000)))
 PY
 )"
@@ -792,6 +806,11 @@ for label, directory in (
 
 if os.path.exists(db_path) and not os.access(db_path, os.W_OK):
     raise SystemExit(f"queue.db_path is not writable by the service user: {db_path}")
+
+ad = config.get("active_directory") or {}
+ca_file = ad.get("ca_certs_file")
+if ad.get("enabled") and ca_file and not os.access(absolute(ca_file), os.R_OK):
+    raise SystemExit(f"active_directory.ca_certs_file is not readable by the service user: {ca_file}")
 PY
 ok "Configured runtime paths are writable by ${SERVICE_USER}"
 
@@ -925,6 +944,15 @@ systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null
 ok "Systemd unit installed for ${SERVICE_USER}:${SERVICE_GROUP}"
 
+# Package post-install scripts may leave Apache inactive (policy-rc.d, a
+# disabled service, or an earlier failed start). Helper transactions reload it.
+apache2ctl configtest
+systemctl enable apache2 >/dev/null
+if ! systemctl is-active --quiet apache2; then
+    info "Starting Apache for the reverse proxy..."
+    systemctl start apache2
+fi
+
 info "Reconciling Apache proxy configuration..."
 "$HELPER_PATH" configure-proxy
 
@@ -1026,10 +1054,12 @@ perform_service_action "$SERVICE_ACTION"
 if [[ "$SERVICE_ACTION" != "none" ]]; then
     info "Waiting for the backend health check..."
     FARM_HEALTH_PORT="$WEB_PORT" python3 <<'PY'
+import json
 import os
 import socket
 import subprocess
 import time
+import urllib.request
 
 port = int(os.environ["FARM_HEALTH_PORT"])
 deadline = time.monotonic() + 45
@@ -1042,8 +1072,18 @@ while time.monotonic() < deadline:
     if active:
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=1):
-                break
-        except OSError as exc:
+                pass
+            # An occupied TCP port alone is not proof the farm application works.
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/auth/status", timeout=2
+            ) as response:
+                status = json.load(response)
+            if not isinstance(status, dict) or not all(
+                key in status for key in ("authenticated", "auth_enabled", "has_local_users")
+            ):
+                raise ValueError("backend returned an unexpected health response")
+            break
+        except (OSError, ValueError) as exc:
             last_error = str(exc)
     time.sleep(1)
 else:
@@ -1054,7 +1094,7 @@ elif $SERVICE_WAS_ACTIVE; then
     warn "The service is still running its previous process; restart it when printers are idle"
 fi
 
-LOCAL_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+LOCAL_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 LOCAL_IP="${LOCAL_IP:-$(hostname -f 2>/dev/null || hostname)}"
 
 echo

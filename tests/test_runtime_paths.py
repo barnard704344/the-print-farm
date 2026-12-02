@@ -52,6 +52,28 @@ class ObicoRuntimePathTests(unittest.TestCase):
             self.assertIn("Cannot prepare queue.obico_state_dir",result.stderr)
             self.assertEqual(blocked.read_text(),"preserve this file")
 
+    def test_installer_validates_custom_ldaps_ca_as_service_user(self):
+        script = (ROOT / "setup.sh").read_text()
+        section = script[script.index('info "Verifying service-user access to configured runtime paths..."'):]
+        python = section.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("uploads", "data", "logs"):
+                (root / name).mkdir()
+            ca = root / "custom-ca.pem"
+            config = {"active_directory": {"enabled": True, "ca_certs_file": str(ca)}}
+            path = root / "config.yaml"
+            path.write_text(yaml.safe_dump(config))
+            env = dict(os.environ, FARM_CONFIG_PATH=str(path), FARM_REPO_DIR=str(root))
+            result = subprocess.run([sys.executable, "-c", python], cwd=ROOT, env=env,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ca_certs_file is not readable by the service user", result.stderr)
+            ca.write_text("fixture for file-access check")
+            result = subprocess.run([sys.executable, "-c", python], cwd=ROOT, env=env,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

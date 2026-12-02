@@ -15,6 +15,14 @@ changes to The Print Farm.
 
 ### Fixed
 
+- **More reliable fresh native installs.** Declare the Debian runtime and image
+  build prerequisites, keep APT errors visible, check virtual-printer commands
+  even with `--skip-packages`, and start inactive Apache before proxy reloads.
+  Reject native setup without a running systemd host. Validate decimal ports,
+  service-user CA access, Pillow codecs and a real application HTTP response;
+  preserve the hostname fallback when address detection fails. Fresh-install
+  validation and package details are documented in the setup guide.
+
 - **Complete large-model toolpath previews.** Stream the full G-code instead of
   stopping at the thumbnail byte limit or 1.5 million extrusion segments. Large
   previews retain every layer and use lightweight coloured lines, with bounded

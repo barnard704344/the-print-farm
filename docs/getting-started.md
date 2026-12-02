@@ -6,15 +6,23 @@ deployment, check out the release tag after cloning.
 
 ## Quick Start
 
+Use a Debian-compatible host booted with systemd. A native install inside a
+regular Docker container is rejected; use the [Docker deployment](docker.md)
+instead. If `sudo` is unavailable, run these commands from a root shell and omit
+`sudo`.
+
 ```bash
-git clone https://github.com/barnard704344/the-print-farm.git
-cd the-print-farm
+sudo apt-get update
+sudo apt-get install -y git ca-certificates
+sudo git clone https://github.com/barnard704344/the-print-farm.git /opt/the-print-farm
+cd /opt/the-print-farm
 sudo bash setup.sh
 ```
 
 The setup script will:
 
-1. Install Python 3, pip, Git, Apache, `isc-dhcp-client`, and `openssl`
+1. Install the required Debian packages, including Python, Apache, virtual-printer
+   tools, and image-library build prerequisites (see the package list below)
 2. Create a virtual environment, install all declared dependencies (including
    Obico WebSocket support), and check application/integration imports
 3. Create an admin user account
@@ -22,7 +30,8 @@ The setup script will:
 5. Move the private runtime configuration to `/etc/the-print-farm/config.yaml`
 6. Install a narrow root-owned helper for updates and Apache reconciliation
 7. Configure the systemd service, Apache reverse proxy, and OrcaSlicer vhosts
-8. Validate Apache and the application health before reporting success
+8. Start Apache if inactive, validate its configuration, and check the farm HTTP
+   response after starting the application
 
 Setup also prepares and checks the persistent Obico state directory as the
 service account. No separate pip installation or copied credentials are
@@ -43,6 +52,40 @@ The repository's `config/config.yaml` is a symlink to the private runtime
 configuration after setup. Installations below a non-traversable directory such
 as `/root` run the service as root and print an explicit warning; use a path such
 as `/opt/the-print-farm` to use the dedicated account.
+
+## Debian packages
+
+The installer uses these package names on Debian 12 (Bookworm) and Debian 13
+(Trixie); it does not install Python libraries into the system interpreter.
+
+| Purpose | Packages |
+| --- | --- |
+| Python environment | `python3`, `python3-venv`, `python3-pip` |
+| Source builds when Python wheels are unavailable | `python3-dev`, `build-essential`, `libjpeg-dev`, `zlib1g-dev`, `libwebp-dev`, `libfreetype6-dev` |
+| Web proxy and service tools | `apache2`, `systemd`, `sudo` |
+| Virtual-printer networking and TLS | `iproute2`, `isc-dhcp-client`, `openssl` |
+| Account management and installer tools | `util-linux`, `passwd`, `hostname`, `git`, `ca-certificates` |
+
+Apache's `proxy`, `proxy_http`, `proxy_wstunnel`, `rewrite` and `headers` modules
+ship with `apache2` and are enabled by setup. The separate HTML rewriting module
+is not needed. `isc-dhcp-client` provides the `dhclient` command used for virtual
+printer addresses; it remains available in Debian 13 despite being deprecated.
+See [Debian's package information](https://packages.debian.org/trixie/isc-dhcp-client).
+
+Pillow needs JPEG and zlib headers when built from source; WebP and FreeType
+headers preserve the image formats/font support used by the application. This
+matters especially on platforms without matching prebuilt wheels. See
+[Pillow's build prerequisites](https://pillow.readthedocs.io/en/stable/installation/building-from-source.html).
+Setup verifies those codecs after installing the Python requirements.
+
+`--skip-packages` requires the runtime commands to exist already, including
+`dhclient`, `ip`, `ss` and `openssl`; it fails with the missing command name.
+An enabled LDAPS configuration also requires its custom CA file to be readable
+by the selected service user.
+
+See the [fresh-install audit](setup-audit.md) for the validation scope and results.
+
+## Upgrades
 
 For controlled upgrades:
 
@@ -102,7 +145,8 @@ install the systemd service, Apache proxy, or privileged helper.
 
 - Python 3.10+
 - Apache 2 with `mod_proxy` (installed automatically by `setup.sh`)
-- Debian 12+ / Ubuntu 22.04+ / Raspberry Pi OS Bookworm
+- Debian 12+ / Ubuntu 22.04+ / Raspberry Pi OS Bookworm, booted with systemd
+  for native installation
 - [Spoolman](https://github.com/Donkie/Spoolman) — optional, for filament tracking
 - Happy Hare — optional, for MMU control on Klipper printers
 - Obico — optional for ordinary farm operation; a working self-hosted Obico
