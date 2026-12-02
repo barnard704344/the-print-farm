@@ -250,6 +250,25 @@ percentage on newer firmware, and `temp`), `wifi_signal`, `hms`,
 or why Klipper shut down; empty otherwise), `nozzle_diameter` and
 `nozzle_type`.
 
+BBL printers also expose `alerts`, an array of decoded current errors:
+
+```json
+{
+  "kind": "hms",
+  "code": "0300-0D00-0002-0005",
+  "message": "The build plate may not be properly placed. If this message appears repeatedly, please check the Wiki for more explanations.",
+  "known": true,
+  "url": "https://e.bambulab.com/index.php?e=03000D0000020005&s=device_hms&lang=en"
+}
+```
+
+`kind` is `hms` or `print_error`. Descriptions use a bundled official English
+catalogue without network calls during polling. Unknown codes have `known: false`
+and a generic message with a Bambu lookup link. Cleared faults disappear from the
+array. For offline printers, the array can contain the last reported faults;
+the UI hides them as current alerts. Klipper returns `alerts: []` and continues
+to use its native `error_message`. See [Bambu printer alerts](docs/bambu-errors.md).
+
 #### `GET /api/farm/summary`
 
 Farm summary counts only. Login required.

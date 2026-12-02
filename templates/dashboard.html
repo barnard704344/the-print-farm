@@ -3924,6 +3924,7 @@
         .pc-chip-warn { background: var(--warning-dim); color: var(--warning); }
         .pc-chip-bad { background: var(--danger-dim); color: var(--danger); }
         .pc-job-error { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; padding: 6px 8px; border-radius: 6px; background: var(--danger-dim); color: var(--danger); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+        .pc-job-error a { color: inherit; text-decoration: underline; }
         .pc-job-error svg { flex: none; margin-top: 1px; }
         .pc-chip-staff { background: var(--info-dim); color: var(--info); }
         .pc-chip-klipper { background: rgba(255,102,0,0.15); color: #ff6600; }
@@ -5508,6 +5509,24 @@
             return `HMS_${a.slice(0, 4)}_${a.slice(4)}_${c.slice(0, 4)}_${c.slice(4)}`;
         }
 
+        function renderPrinterAlerts(p) {
+            if ((p.type || 'bambulab') !== 'bambulab' || !p.connected) return '';
+            return (Array.isArray(p.alerts) ? p.alerts : []).map(a => {
+                // Only link to the fixed Bambu lookup host; messages are always escaped.
+                const safeUrl = /^https:\/\/e\.bambulab\.com\/index\.php\?/.test(a.url || '') ? a.url : '';
+                return `<div class="pc-job-error">${iconMarkup('alert')}<div>
+                    <strong>${htmlEscape(a.message || 'Printer alert')}</strong><br>
+                    <small>${htmlEscape(a.code || '')}</small>
+                    ${safeUrl ? `<br><a href="${htmlEscape(safeUrl)}" target="_blank" rel="noopener noreferrer">Bambu troubleshooting ↗</a>` : ''}
+                </div></div>`;
+            }).join('');
+        }
+
+        function renderBambuAlertDetails(p) {
+            if ((p.type || 'bambulab') !== 'bambulab') return '';
+            return `<div class="printer-details-section wide"><h3>Bambu printer alerts</h3>${renderPrinterAlerts(p) || (p.connected ? 'No current Bambu alerts.' : 'Printer offline; current alerts unavailable.')}</div>`;
+        }
+
         function prettyNozzleType(type) {
             const t = String(type || '').replace(/_/g, ' ').trim();
             return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
@@ -5634,6 +5653,7 @@
             return `
                 <div class="pc-job-label">${htmlEscape(label)}</div>
                 <div class="pc-job-name" title="${htmlEscape(p.subtask_name || title)}">${htmlEscape(title)}</div>
+                ${renderPrinterAlerts(p)}
                 ${connected && p.error_message ? `<div class="pc-job-error" title="${htmlEscape(p.error_message)}">${iconMarkup('alert')}${htmlEscape(p.error_message)}</div>` : ''}
                 ${connected && p.ams_recovery && p.ams_recovery.busy ? `<div class="pc-job-last">${htmlEscape(p.ams_recovery.phase || 'Changing filament')}</div>` : ''}
                 ${connected && p.command_status && p.command_status.state === 'failed' ? `<div class="pc-job-error">${htmlEscape(p.command_status.message)}</div>` : ''}
@@ -5706,10 +5726,12 @@
             } else if (status === 'FINISH') {
                 label = 'Finished'; tone = 'finish'; title = 'Print has finished.';
             }
-            const decoded = Array.isArray(p.printer_errors) ? p.printer_errors : [];
-            const alerts = decoded.length ? decoded.map(e => `${e.message} [${e.code}]`) : (Array.isArray(p.hms) ? p.hms : []).map(hmsCodeLabel);
-            const error = Number(p.print_error) || 0;
-            if (error && !decoded.length) alerts.unshift(`Print error 0x${(error >>> 0).toString(16).toUpperCase().padStart(8, '0')}`);
+            const decoded = Array.isArray(p.alerts) ? p.alerts
+                : (Array.isArray(p.printer_errors) && p.printer_errors.length ? p.printer_errors : null);
+            const alerts = p.type === 'klipper' ? [] : decoded ? decoded.map(a => `${a.message} [${a.code}]`)
+                : (Array.isArray(p.hms) ? p.hms : []).map(hmsCodeLabel);
+            const error = p.type === 'klipper' ? 0 : Number(p.print_error) || 0;
+            if (error && !decoded) alerts.unshift(`Print error 0x${(error >>> 0).toString(16).toUpperCase().padStart(8, '0')}`);
             if (p.type === 'klipper' && p.error_message) alerts.unshift(String(p.error_message));
             if (alerts.length) {
                 if (label === 'Ready to print') {
@@ -6429,7 +6451,7 @@
             ) : [];
             const fans = (p.klipper_fans || []).map(f => `${f.name}: ${Math.round((f.speed || 0) * 100)}%`);
             const leds = (p.klipper_leds || []).map(l => `${l.name}: ${l.on ? 'on' : 'off'}`);
-            const hms = (p.hms || []).map(h => h.msg || h.description || JSON.stringify(h));
+            const hms = (p.hms || []).map(h => h.msg || h.description || hmsCodeLabel(h));
 
             const settingsSection = isAdmin ? `
                 <div class="printer-details-section wide">
@@ -6497,10 +6519,13 @@
                         ? `${p.obico.state || 'connected'} ${p.obico.watching ? '(watching)' : ''}`
                         : `Unavailable${p.obico.error ? ` — ${p.obico.error}` : ''}`) : ''],
                 ], true),
-                detailSection('Errors', [
+                renderBambuAlertDetails(p),
+                (p.type || 'bambulab') === 'bambulab' ? detailSection('Error codes', [
                     ['Printer Message', p.error_message || 'None'],
                     ['Print Error', p.print_error && p.print_error !== 0 ? `0x${Number(p.print_error).toString(16).toUpperCase()}` : 'None'],
                     ['HMS', hms],
+                ], true) : detailSection('Errors', [
+                    ['Printer Message', p.error_message || 'None'],
                 ], true),
             ];
 

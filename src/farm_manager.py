@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Dict, Optional, Union
 
 from .bambu_client import BambuClient, PrintStatus
+from .bambu_errors import describe_bambu_alerts
 from .klipper_client import KlipperClient
 
 logger = logging.getLogger(__name__)
@@ -271,6 +272,8 @@ class FarmManager:
                 "klipper_leds": s.klipper_leds,
                 "obico": s.obico,
             }
+            state["alerts"] = (describe_bambu_alerts(s.print_error, s.hms)
+                               if printer_type == "bambulab" else [])
             state.update(self.get_plate_state(name))
             # Bambu printers stay in FINISH until the next job starts. Once the
             # plate is confirmed clear (or the check is off) the printer can

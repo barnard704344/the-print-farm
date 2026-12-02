@@ -1,10 +1,14 @@
-"""Decode the AMS recovery messages carried by Bambu LAN telemetry.
+"""Decode Bambu alerts and AMS recovery messages carried by LAN telemetry.
 
 Codes are from Bambu Studio's resources/hms/hms_en_094.json. Unknown
 messages remain visible as codes; informational runout/purge notices alone
 must not interrupt a normal automatic filament change.
 """
 from copy import deepcopy
+import json
+import logging
+from functools import lru_cache
+from pathlib import Path
 
 
 def merge_report(previous, update):
@@ -103,3 +107,54 @@ def recovery_state(data):
         "target_label": f"AMS {chr(65 + target // 4)} slot {target % 4 + 1}" if 0 <= target < 16 else "external spool" if target == 254 else "",
         "errors": errors,
     }
+
+
+# General fault descriptions use a local official catalogue; no polling-time I/O
+# beyond the first cached file read and no network calls.
+@lru_cache(maxsize=1)
+def _catalog():
+    try:
+        return json.loads(Path(__file__).with_name("bambu_error_catalog.json").read_text())
+    except (OSError, ValueError):
+        logging.getLogger(__name__).warning("Bambu error catalogue unavailable", exc_info=True)
+        return {}
+
+
+def _uint32(value):
+    try:
+        return int(value) & 0xFFFFFFFF
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def describe_bambu_alerts(print_error=0, hms=None):
+    """Return current alerts with readable messages, exact codes and help URLs."""
+    alerts = []
+    seen = set()
+
+    def add(section, raw, supplied=""):
+        if (section, raw) in seen:
+            return
+        seen.add((section, raw))
+        code = "-".join(raw[i:i + 4] for i in range(0, len(raw), 4))
+        message = supplied or _catalog().get(section, {}).get(raw, "")
+        alerts.append({
+            "kind": "hms" if section == "device_hms" else "print_error",
+            "code": code,
+            "message": message or "Unrecognised Bambu printer alert. Open Bambu troubleshooting for details.",
+            "known": bool(message),
+            "url": f"https://e.bambulab.com/index.php?e={raw}&s={section}&lang=en",
+        })
+
+    error = _uint32(print_error)
+    if error:
+        add("device_error", f"{error:08X}")
+    for entry in hms if isinstance(hms, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        attr, code = _uint32(entry.get("attr")), _uint32(entry.get("code"))
+        if not attr or not code:
+            continue
+        supplied = entry.get("msg") or entry.get("description")
+        add("device_hms", f"{attr:08X}{code:08X}", supplied if isinstance(supplied, str) else "")
+    return alerts

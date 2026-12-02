@@ -25,6 +25,7 @@ This README acts as a documentation index. Detailed information is split across 
 - [Docker](docs/docker.md)
 - [Printers and OrcaSlicer](docs/printers-and-orcaslicer.md)
 - [Configuration](docs/configuration.md)
+- [Bambu Error Descriptions and Troubleshooting](docs/bambu-errors.md)
 - [Bambu LAN Obico Setup and Testing](docs/bambu-obico.md)
 - [Architecture](docs/architecture.md)
 - [3D Toolpath Viewer](docs/3d-toolpath-viewer.md)

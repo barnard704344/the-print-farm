@@ -5,6 +5,14 @@ changes to The Print Farm.
 
 ## Unreleased
 
+### Added
+
+- **Readable Bambu printer alerts.** BBL cards and Details show official English
+  print/HMS descriptions, the original code and Bambu troubleshooting links.
+  A bundled catalogue keeps lookups available offline; unknown codes retain a
+  lookup link. Bambu panels are restricted to BBL printers, while Klipper keeps
+  its native error messages. See [Bambu printer alerts](docs/bambu-errors.md).
+
 ### Fixed
 
 - **Manual AMS source labels after a finished print.** Keep the independent AMS operation visible while the printer still reports FINISH. Display the requested slot during loading and the previous slot in fault details, instead of labelling transitional tray 254 as the external spool.
