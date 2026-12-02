@@ -4,6 +4,7 @@ services:
       context: .
     image: ghcr.io/barnard704344/the-print-farm:dev
     container_name: the-print-farm
+    user: "${FARM_CONTAINER_USER:-farm}"
     restart: unless-stopped
     ports:
       - "5000:5000"

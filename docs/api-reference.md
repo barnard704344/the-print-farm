@@ -1,6 +1,6 @@
 # API Reference
 
-This summary covers `v1.0.17` and current `main`. The latest tagged release is
+This summary covers `v1.0.18` and current `main`. The latest tagged release is
 listed in the [README](../README.md); the native Bambu Obico bridge first shipped
 in `v1.0.17`.
 

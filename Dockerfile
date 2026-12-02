@@ -18,8 +18,9 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY src /app/src
 COPY templates /app/templates
 COPY static /app/static
-COPY config/config.example.yaml /app/config/config.example.yaml
+COPY config/config.example.yaml /app/config.example.yaml
 COPY docker/entrypoint.sh /entrypoint.sh
+COPY docker/init-config.py /app/init-config.py
 
 RUN chmod +x /entrypoint.sh \
     && mkdir -p /app/config /app/data /app/uploads /app/logs \

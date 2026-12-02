@@ -6,9 +6,9 @@ Built primarily for primary and secondary schools—but equally usable at home,
 in makerspaces, and in other small print farms—The Print Farm keeps things
 simple: no unnecessary plugins, extensions, or heavy dependencies.
 
-Current release: **[v1.0.17](https://github.com/barnard704344/the-print-farm/releases/tag/v1.0.17)**,
-with native Bambu Obico monitoring and **Create & connect**, clearer printer
-cards, queue recovery fixes, and updated integration documentation. See the
+Current release: **[v1.0.18](https://github.com/barnard704344/the-print-farm/releases/tag/v1.0.18)**,
+with audited Debian setup, readable Bambu errors, improved AMS recovery and
+verified printer controls, and complete large-model toolpath previews. See the
 [changelog](CHANGELOG.md).
 
 The `v1.0.17` release includes the Bambu Obico bridge; earlier releases through

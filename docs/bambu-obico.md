@@ -49,7 +49,7 @@ not verify the model or prove an email reached its recipients.
    Native installations can use their existing `setup.sh` update workflow;
    Docker installations must rebuild/use an image containing this change.
 
-The bridge is included in `v1.0.17` and newer farm releases. Use the `v1.0.17`
+The bridge is included in `v1.0.17` and newer farm releases. Use the `v1.0.18`
 or corresponding `latest` Docker image, or build current source. Earlier
 releases through `v1.0.16` predate the bridge. See
 [Docker](docker.md#obico-in-docker).

@@ -5,7 +5,14 @@ changes to The Print Farm.
 
 ## Unreleased
 
+## v1.0.18 - 2026-12-02 - Reliable setup, Bambu recovery and complete previews
+
 ### Added
+
+- **Docker first-admin setup.** Run `python /app/init-config.py` in the image to
+  create hashed administrator credentials without replacing an existing login.
+  The default template lives outside the mounted config directory, and Compose
+  supports an explicit host UID/GID for writable bind mounts.
 
 - **Readable Bambu printer alerts.** BBL cards and Details show official English
   print/HMS descriptions, the original code and Bambu troubleshooting links.

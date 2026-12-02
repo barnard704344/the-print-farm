@@ -118,11 +118,12 @@ Dashboard URL:
 
 Release-pinned checkout:
 
-`v1.0.17` includes the native Bambu Obico bridge. Earlier releases through
+`v1.0.18` includes the setup fixes, full-model previews and Bambu recovery
+improvements. The native Obico bridge was introduced in `v1.0.17`; releases through
 `v1.0.16` do not include it.
 
 ```bash
-git checkout v1.0.17
+git checkout v1.0.18
 sudo bash setup.sh --restart
 ```
 
