@@ -15,6 +15,12 @@ changes to The Print Farm.
 
 ### Fixed
 
+- **Complete large-model toolpath previews.** Stream the full G-code instead of
+  stopping at the thumbnail byte limit or 1.5 million extrusion segments. Large
+  previews retain every layer and use lightweight coloured lines, with bounded
+  cache memory. Closed full-circle arcs are preserved. Feature toggles and layer
+  selection work in both render modes.
+
 - **Manual AMS source labels after a finished print.** Keep the independent AMS operation visible while the printer still reports FINISH. Display the requested slot during loading and the previous slot in fault details, instead of labelling transitional tray 254 as the external spool.
 
 - **Bambu AMS runout recovery.** Decode slot-specific runout, broken-filament and purge-timeout errors; retain recovery state across partial LAN reports; show Retry AMS and guarded extrusion-confirmation controls. A firmware RUNNING report no longer hides an unresolved filament fault, and transitional unload telemetry is not labelled as an external-spool print. Pause notifications include the decoded reason and report escalation to a different recovery fault.

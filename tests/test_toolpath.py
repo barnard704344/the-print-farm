@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from unittest.mock import patch
 from array import array
 
 from src.file_library import FileLibrary
@@ -72,13 +73,44 @@ class ToolpathParserTests(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=5)
         self.assertFalse(data["truncated"])
 
-    def test_truncation_is_reported(self):
+    def test_large_preview_keeps_last_layer_after_old_segment_limit(self):
         lines = ["G90", "M83", "; FEATURE: Outer wall"]
-        lines += [f"G1 X{i} Y0 Z0.2 E0.1" for i in range(1, 50)]
-        data = self.lib._parse_toolpath(self._gcode("\n".join(lines)), max_moves=10)
-        self.assertTrue(data["truncated"])
-        self.assertEqual(data["count"], 10)
-        self.assertEqual(len(data["positions"]), 60)
+        lines += [f"G1 X{i} Y0 Z{i * 0.2} E0.1" for i in range(1, 50)]
+        with patch("src.file_library.MAX_SOLID_TOOLPATH_MOVES", 10):
+            data = self.lib._parse_toolpath(self._gcode("\n".join(lines)))
+        self.assertFalse(data["truncated"])
+        self.assertEqual(data["count"], 49)
+        self.assertEqual(data["render_mode"], "lines")
+        self.assertAlmostEqual(data["positions"][-1], 9.8, places=5)
+
+    def test_plain_and_archived_toolpaths_stream_past_thumbnail_byte_limit(self):
+        text = "M83\n; FEATURE: Outer wall\nG1 X1 Z0.2 E1\n"
+        text += ";padding to exceed thumbnail budget\n" * 20
+        text += "G1 X10 Z8 E1\n"
+        plain = self._gcode(text)
+        archive = os.path.join(self.temp_dir.name, "large.3mf")
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("Metadata/plate_1.gcode", text)
+        for path in (plain, archive):
+            with self.subTest(path=path), patch("src.file_library.MAX_GCODE_READ_BYTES", 50):
+                # The bounded thumbnail reader must never be used by the viewer.
+                with patch.object(self.lib, "_read_gcode_lines", side_effect=AssertionError("bounded read")):
+                    data = self.lib._parse_toolpath(path)
+                self.assertEqual(data["count"], 2)
+                self.assertEqual(data["positions"][-1], 8)
+                self.assertFalse(data["truncated"])
+
+    def test_corrupt_archive_has_no_partial_preview(self):
+        self.assertIsNone(self.lib._parse_toolpath(self._gcode("not a zip", "bad.3mf")))
+
+    def test_full_circle_arcs_are_not_dropped_for_matching_endpoints(self):
+        path = self._gcode("M83\n; FEATURE: Outer wall\nG0 X10 Y0 Z0.2\nG3 I-10 J0 E2\n")
+        data = self.lib._parse_toolpath(path)
+        self.assertGreater(data["count"], 8)
+        bounds = self.lib._toolpath_bounds(data["positions"])
+        self.assertAlmostEqual(bounds["min"][0], -10, delta=0.02)
+        self.assertAlmostEqual(bounds["max"][1], 10, delta=0.02)
+        self.assertEqual(list(data["positions"][-3:])[:2], [10, 0])
 
     def test_reads_plate_gcode_from_3mf(self):
         path = os.path.join(self.temp_dir.name, "t.3mf")
@@ -91,6 +123,22 @@ class ToolpathParserTests(unittest.TestCase):
 
 
 class ToolpathBinaryTests(unittest.TestCase):
+    def test_large_payload_does_not_stay_in_cache(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "large.gcode")
+            with open(path, "w") as handle:
+                handle.write("M83\n; FEATURE: Outer wall\nG1 X1 Z0.2 E1\nG1 X2 Z20 E1\n")
+            lib = make_library()
+            lib._toolpath_source = lambda _: path
+            with patch("src.file_library.MAX_TOOLPATH_CACHE_BYTES", 1), patch("src.file_library.MAX_SOLID_TOOLPATH_MOVES", 1):
+                payload = lib.get_toolpath_binary(1)
+            count, header_len = struct.unpack_from("<II", payload, 4)
+            header = json.loads(payload[12:12 + header_len])
+            self.assertEqual(count, 2)
+            self.assertEqual(header["render_mode"], "lines")
+            self.assertEqual(header["bounds"]["max"][2], 20)
+            self.assertEqual(len(lib._toolpath_cache), 0)
+
     def test_binary_layout(self):
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
@@ -106,6 +154,8 @@ class ToolpathBinaryTests(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertEqual(header_len % 4, 0)
         header = json.loads(payload[12:12 + header_len])
+        self.assertEqual(header["render_mode"], "beads")
+        self.assertFalse(header["truncated"])
         self.assertEqual(header["feature_names"], {"0": "Outer wall"})
         self.assertEqual(header["bounds"]["max"], [10.0, 10.0, 0.2])
         offset = 12 + header_len

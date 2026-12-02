@@ -10375,7 +10375,7 @@
                 return;
             }
 
-            fetch(BASE + '/api/library/files/' + fileId + '/toolpath?format=bin', { credentials: 'same-origin' })
+            fetch(BASE + '/api/library/files/' + fileId + '/toolpath?format=bin&v=3', { credentials: 'same-origin' })
                 .then(r => { if (!r.ok) throw new Error(r.status === 404 ? 'No printable toolpath found in this file' : 'HTTP ' + r.status); return r.arrayBuffer(); })
                 .then(buffer => {
                     if (token !== requestToken) return;
@@ -10511,6 +10511,28 @@
             mesh.instanceMatrix.needsUpdate = true;
         }
 
+        function toolpathLineGeometry(indices, positions) {
+            // Preserve every segment; only omit the costly solid bead surfaces.
+            const vertices = new Float32Array(indices.length * 6);
+            for (let n = 0; n < indices.length; n++) {
+                const source = indices[n] * 6, dest = n * 6;
+                vertices[dest] = positions[source];
+                vertices[dest + 1] = positions[source + 2];
+                vertices[dest + 2] = -positions[source + 1];
+                vertices[dest + 3] = positions[source + 3];
+                vertices[dest + 4] = positions[source + 5];
+                vertices[dest + 5] = -positions[source + 4];
+            }
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+            return geometry;
+        }
+
+        function setToolpathLayerCount(mesh, count) {
+            if (mesh.isLineSegments) mesh.geometry.setDrawRange(0, count * 2);
+            else mesh.count = count;
+        }
+
         function computeModelBounds(data) {
             // Bounds in three.js coordinates.
             const p = data.positions;
@@ -10573,16 +10595,24 @@
 
             addBed(box);
 
-            // Solid extrusion beads, one instanced mesh per feature.
+            // Large models use lines for all paths, avoiding millions of bead matrices.
             const built = buildViewerData(data);
             const radial = data.count > 600000 ? 4 : (data.count > 250000 ? 6 : 8);
-            const geometry = beadGeometry(radial);
+            const lightweight = data.render_mode === 'lines' || data.count > 1500000;
+            const geometry = lightweight ? null : beadGeometry(radial);
             const meshes = new Map();
             for (const f of built.featureIds) {
                 const indices = built.perFeature.get(f);
-                const material = new THREE.MeshLambertMaterial({ color: getFeatureColor(built.names[f]) });
-                const mesh = new THREE.InstancedMesh(geometry, material, indices.length);
-                fillInstanceMatrices(mesh, indices, data);
+                const color = getFeatureColor(built.names[f]);
+                let mesh;
+                if (lightweight) {
+                    mesh = new THREE.LineSegments(toolpathLineGeometry(indices, data.positions),
+                        new THREE.LineBasicMaterial({ color }));
+                } else {
+                    mesh = new THREE.InstancedMesh(geometry,
+                        new THREE.MeshLambertMaterial({ color }), indices.length);
+                    fillInstanceMatrices(mesh, indices, data);
+                }
                 mesh.frustumCulled = false;
                 scene.add(mesh);
                 meshes.set(f, mesh);
@@ -10639,10 +10669,11 @@
             const size = viewerState.box.getSize(new THREE.Vector3());
             statsEl.textContent =
                 `${built.layerCount} layers · ${size.x.toFixed(1)} × ${size.z.toFixed(1)} × ${(viewerState.box.max.y).toFixed(1)} mm`;
-            warningEl.hidden = !data.truncated;
+            const lightweight = data.render_mode === 'lines' || data.count > 1500000;
+            warningEl.hidden = !data.truncated && !lightweight;
             warningEl.textContent = data.truncated
-                ? 'Very large file: the preview shows only the first part of the print.'
-                : '';
+                ? 'This preview is incomplete. Refresh the dashboard to regenerate it.'
+                : lightweight ? 'Large model: showing the complete toolpath as lines. All layers are included.' : '';
 
             legendEl.replaceChildren();
             const entries = built.featureIds
@@ -10682,7 +10713,7 @@
             const { built, meshes } = viewerState;
             const L = Math.max(1, Math.min(built.layerCount, parseInt(layerSlider.value, 10) || 1));
             for (const [f, mesh] of meshes) {
-                mesh.count = built.featureLayerCounts.get(f)[L - 1];
+                setToolpathLayerCount(mesh, built.featureLayerCounts.get(f)[L - 1]);
             }
             const z = built.layerZ[L - 1] || 0;
             layerLabel.textContent = `Layer ${L} / ${built.layerCount}  ·  Z ${z.toFixed(2)} mm`;

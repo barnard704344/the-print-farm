@@ -7,6 +7,7 @@ Thumbnails are extracted from OrcaSlicer gcode (base64 PNG comments) or 3mf arch
 
 import base64
 import json
+import io
 import logging
 import math
 import os
@@ -25,9 +26,9 @@ from .image_validation import save_normalized_image
 logger = logging.getLogger(__name__)
 
 MAX_GCODE_READ_BYTES = 64 * 1024 * 1024
-# Upper bound on extrusion segments sent to the 3D viewer. With chord-tolerance
-# arc tessellation a typical school print needs well under 200k.
-MAX_TOOLPATH_MOVES = 1500000
+# Large previews keep every segment but use lighter line rendering.
+MAX_SOLID_TOOLPATH_MOVES = 1500000
+MAX_TOOLPATH_CACHE_BYTES = 128 * 1024 * 1024
 # Maximum distance between a true arc and its straight-line approximation.
 ARC_CHORD_TOLERANCE_MM = 0.01
 TOOLPATH_BINARY_MAGIC = b"TPF2"
@@ -594,7 +595,21 @@ class FileLibrary:
         conn.close()
         return row["file_path"] if row else None
 
-    def _parse_toolpath(self, file_path: str, max_moves: int = MAX_TOOLPATH_MOVES) -> Optional[dict]:
+    @staticmethod
+    def _iter_toolpath_lines(file_path):
+        """Stream the entire printable G-code without the thumbnail read limit."""
+        if file_path.endswith(".3mf"):
+            with zipfile.ZipFile(file_path) as archive:
+                if "Metadata/plate_1.gcode" not in archive.namelist():
+                    return
+                with archive.open("Metadata/plate_1.gcode") as raw:
+                    with io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as text:
+                        yield from text
+        elif file_path.endswith(".gcode"):
+            with open(file_path, "r", encoding="utf-8", errors="replace") as text:
+                yield from text
+
+    def _parse_toolpath(self, file_path: str) -> Optional[dict]:
         """Parse extrusion moves with feature, line width and layer height.
 
         Returns compact arrays:
@@ -602,9 +617,7 @@ class FileLibrary:
           widths / heights: float32 per move, in mm
           features: uint8 index per move into feature_names
         """
-        gcode_lines = self._read_gcode_lines(file_path)
-        if not gcode_lines:
-            return None
+        gcode_lines = self._iter_toolpath_lines(file_path)
 
         positions = array("f")
         widths = array("f")
@@ -612,7 +625,6 @@ class FileLibrary:
         features = array("B")
         feat_map = {}
         count = 0
-        truncated = False
 
         cx = cy = cz = 0.0
         last_e = 0.0
@@ -631,121 +643,116 @@ class FileLibrary:
             heights.append(layer_height)
             features.append(feature_index)
 
-        for line in gcode_lines:
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if stripped[0] == ";":
-                m = feature_re.match(stripped)
-                if m:
-                    name = m.group(1).strip()
-                    if name not in feat_map:
-                        if len(feat_map) >= 255:
-                            name = "Other"
-                        feat_map.setdefault(name, len(feat_map))
-                    feature_index = feat_map[name]
+        try:
+            for line in gcode_lines:
+                stripped = line.strip()
+                if not stripped:
                     continue
-                m = width_re.match(stripped)
-                if m:
-                    try:
-                        value = float(m.group(1))
-                        if 0.05 <= value <= 5:
-                            line_width = value
-                    except ValueError:
-                        pass
+                if stripped[0] == ";":
+                    m = feature_re.match(stripped)
+                    if m:
+                        name = m.group(1).strip()
+                        if name not in feat_map:
+                            if len(feat_map) >= 255:
+                                name = "Other"
+                            feat_map.setdefault(name, len(feat_map))
+                        feature_index = feat_map[name]
+                        continue
+                    m = width_re.match(stripped)
+                    if m:
+                        try:
+                            value = float(m.group(1))
+                            if 0.05 <= value <= 5:
+                                line_width = value
+                        except ValueError:
+                            pass
+                        continue
+                    m = height_re.match(stripped)
+                    if m:
+                        try:
+                            value = float(m.group(1))
+                            if 0.01 <= value <= 2:
+                                layer_height = value
+                        except ValueError:
+                            pass
                     continue
-                m = height_re.match(stripped)
-                if m:
-                    try:
-                        value = float(m.group(1))
-                        if 0.01 <= value <= 2:
-                            layer_height = value
-                    except ValueError:
-                        pass
-                continue
 
-            parts = stripped.split(";", 1)[0].split()
-            if not parts:
-                continue
-            cmd = parts[0]
-            if cmd == "G90":
-                absolute_xyz = True
-                continue
-            if cmd == "G91":
-                absolute_xyz = False
-                continue
-            if cmd == "M82":
-                absolute_e = True
-                continue
-            if cmd == "M83":
-                absolute_e = False
-                continue
-            if cmd not in ("G0", "G1", "G2", "G3", "G92"):
-                continue
+                parts = stripped.split(";", 1)[0].split()
+                if not parts:
+                    continue
+                cmd = parts[0]
+                if cmd == "G90":
+                    absolute_xyz = True
+                    continue
+                if cmd == "G91":
+                    absolute_xyz = False
+                    continue
+                if cmd == "M82":
+                    absolute_e = True
+                    continue
+                if cmd == "M83":
+                    absolute_e = False
+                    continue
+                if cmd not in ("G0", "G1", "G2", "G3", "G92"):
+                    continue
 
-            params = {}
-            for token in parts[1:]:
-                if token and token[0] in "XYZEIJxyzeij":
-                    try:
-                        params[token[0].upper()] = float(token[1:])
-                    except ValueError:
-                        pass
+                params = {}
+                for token in parts[1:]:
+                    if token and token[0] in "XYZEIJxyzeij":
+                        try:
+                            params[token[0].upper()] = float(token[1:])
+                        except ValueError:
+                            pass
 
-            if cmd == "G92":
+                if cmd == "G92":
+                    if "E" in params:
+                        last_e = params["E"]
+                    continue
+
+                if absolute_xyz:
+                    nx = params.get("X", cx)
+                    ny = params.get("Y", cy)
+                    nz = params.get("Z", cz)
+                else:
+                    nx = cx + params.get("X", 0.0)
+                    ny = cy + params.get("Y", 0.0)
+                    nz = cz + params.get("Z", 0.0)
+
+                extruding = False
                 if "E" in params:
-                    last_e = params["E"]
-                continue
+                    if absolute_e:
+                        delta_e = params["E"] - last_e
+                        last_e = params["E"]
+                    else:
+                        delta_e = params["E"]
+                        last_e += delta_e
+                    extruding = delta_e > 0.00001
 
-            if absolute_xyz:
-                nx = params.get("X", cx)
-                ny = params.get("Y", cy)
-                nz = params.get("Z", cz)
-            else:
-                nx = cx + params.get("X", 0.0)
-                ny = cy + params.get("Y", 0.0)
-                nz = cz + params.get("Z", 0.0)
-
-            extruding = False
-            if "E" in params:
-                if absolute_e:
-                    delta_e = params["E"] - last_e
-                    last_e = params["E"]
-                else:
-                    delta_e = params["E"]
-                    last_e += delta_e
-                extruding = delta_e > 0.00001
-
-            if (
-                cmd != "G0"
-                and extruding
-                and feature_index is not None
-                and (nx != cx or ny != cy or nz != cz)
-            ):
-                if cmd in ("G2", "G3") and ("I" in params or "J" in params):
-                    for seg in self._tessellate_arc(
-                        cx, cy, cz, nx, ny, nz,
-                        params.get("I", 0.0), params.get("J", 0.0),
-                        clockwise=(cmd == "G2"),
-                    ):
-                        add(*seg)
+                if (
+                    cmd != "G0"
+                    and extruding
+                    and feature_index is not None
+                    and (nx != cx or ny != cy or nz != cz
+                         or (cmd in ("G2", "G3") and ("I" in params or "J" in params)))
+                ):
+                    if cmd in ("G2", "G3") and ("I" in params or "J" in params):
+                        for seg in self._tessellate_arc(
+                            cx, cy, cz, nx, ny, nz,
+                            params.get("I", 0.0), params.get("J", 0.0),
+                            clockwise=(cmd == "G2"),
+                        ):
+                            add(*seg)
+                            count += 1
+                    else:
+                        add(cx, cy, cz, nx, ny, nz)
                         count += 1
-                else:
-                    add(cx, cy, cz, nx, ny, nz)
-                    count += 1
-                if count >= max_moves:
-                    truncated = True
-                    cx, cy, cz = nx, ny, nz
-                    break
-            cx, cy, cz = nx, ny, nz
+                cx, cy, cz = nx, ny, nz
+        except (OSError, EOFError, UnicodeError, zipfile.BadZipFile):
+            logger.warning("Could not read complete toolpath for %s", file_path, exc_info=True)
+            return None
 
         if not count:
             return None
-        if truncated:
-            logger.warning("Toolpath preview truncated at %s moves for %s", count, file_path)
-            del positions[count * 6:]
-            del widths[count:]
-            del heights[count:]
-            del features[count:]
 
         return {
             "positions": positions,
@@ -754,7 +761,8 @@ class FileLibrary:
             "features": features,
             "feature_names": {index: name for name, index in feat_map.items()},
             "count": count,
-            "truncated": truncated,
+            "truncated": False,
+            "render_mode": "lines" if count > MAX_SOLID_TOOLPATH_MOVES else "beads",
         }
 
     @staticmethod
@@ -774,7 +782,7 @@ class FileLibrary:
           4s   magic "TPF2"
           u32  move count
           u32  length of UTF-8 JSON header
-          ...  JSON header {"feature_names", "bounds", "truncated"}, padded to 4 bytes
+          ...  JSON header {"feature_names", "bounds", "truncated", "render_mode"}, padded to 4 bytes
           f32  positions[count * 6]  (G-code X,Y,Z start then end)
           f32  widths[count]          (mm)
           f32  heights[count]         (mm)
@@ -799,6 +807,7 @@ class FileLibrary:
             "feature_names": {str(k): v for k, v in data["feature_names"].items()},
             "bounds": self._toolpath_bounds(data["positions"]),
             "truncated": data["truncated"],
+            "render_mode": data["render_mode"],
         }).encode("utf-8")
         header += b" " * (-len(header) % 4)
         for arr in (data["positions"], data["widths"], data["heights"]):
@@ -818,9 +827,12 @@ class FileLibrary:
             data["features"].tobytes(),
         ))
         with self._lock:
-            cache[key] = payload
-            while len(cache) > 6:
-                cache.popitem(last=False)
+            # Bound total retained memory now that previews include the full file.
+            if len(payload) <= MAX_TOOLPATH_CACHE_BYTES:
+                while cache and (len(cache) >= 6 or
+                                 sum(map(len, cache.values())) + len(payload) > MAX_TOOLPATH_CACHE_BYTES):
+                    cache.popitem(last=False)
+                cache[key] = payload
         return payload
 
     def get_toolpath_data(self, file_id: int) -> Optional[dict]:
@@ -844,6 +856,7 @@ class FileLibrary:
             "bounds": self._toolpath_bounds(data["positions"]),
             "count": data["count"],
             "truncated": data["truncated"],
+            "render_mode": data["render_mode"],
         }
 
     def _render_gcode_thumbnail(self, file_path: str, stored_name: str) -> Optional[str]:
