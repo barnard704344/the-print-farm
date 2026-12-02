@@ -11,9 +11,10 @@ with audited Debian setup, readable Bambu errors, improved AMS recovery and
 verified printer controls, and complete large-model toolpath previews. See the
 [changelog](CHANGELOG.md).
 
-The `v1.0.17` release includes the Bambu Obico bridge; earlier releases through
-`v1.0.16` predate it. New native installs use `setup.sh` to install the farm-side
-dependencies. Obico itself must be installed and working separately.
+**Obico is optional.** Printing, printer monitoring, cameras, queues and toolpath
+previews work without it. Only users who want Obico's AI print-failure detection
+need to install and connect a separate Obico server. Native setup installs the
+farm-side integration dependencies automatically.
 
 This README acts as a documentation index. Detailed information is split across the docs pages below.
 
@@ -42,15 +43,13 @@ This README acts as a documentation index. Detailed information is split across 
 - BambuLab P1/P1S firmware 01.08.02.00+ requires LAN-only mode and Developer Mode for local start/control commands
 - Spoolman optional
 - Happy Hare optional
-- Self-hosted Obico optional for the farm, but required for the Obico integration:
-  a reachable server, working AI detection backend, and fresh printer-camera
-  images. The farm installer does not install Obico. See
-  [Obico prerequisites and verification](docs/bambu-obico.md#obico-server-prerequisites).
+- Obico (optional) — only for Obico AI print-failure detection. If you enable it,
+  provide a separate Obico server with a working AI backend and printer-camera
+  images. See [Obico setup and verification](docs/bambu-obico.md#obico-server-prerequisites).
 
-Obico sends its own AI failure notifications. Configure its SMTP service,
-recipients, and alert preferences in Obico; the bridge does not use The Print
-Farm's email settings. A successful connection test does not verify AI analysis
-or email delivery.
+If you enable Obico, configure its AI failure notifications (SMTP, recipients and
+alert preferences) in Obico. The Print Farm's own email settings are separate.
+A successful Obico connection test does not verify AI analysis or email delivery.
 
 ## Installation And Updates
 
