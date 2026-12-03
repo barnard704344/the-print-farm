@@ -221,6 +221,10 @@ class ObicoClient:
                 "sensitivity": data.get("detective_sensitivity", 1.0),
                 "state": status.get("state", {}).get("text", ""),
                 "snapshot_url": pic.get("img_url", ""),
+                # The printer API exposes the live, sensitivity-adjusted score.
+                # Prediction history can be empty even after an AI alert.
+                "normalized_p": data.get("normalized_p"),
+                "alert": self._alert_summary(current_print),
             }
 
             # Get the latest prediction score from the current/latest print
@@ -235,11 +239,12 @@ class ObicoClient:
                     "filename": raw_fn,
                     "started_at": current_print.get("started_at", ""),
                 }
-                if print_id:
+                if print_id and result["normalized_p"] is None:
                     result.update(self._fetch_prediction(print_id))
             else:
-                result["normalized_p"] = 0
+                result["normalized_p"] = None
                 result["current_print"] = None
+                result["alert"] = self._latest_alert()
 
             self._last_data = result
             self._last_error = ""
@@ -251,6 +256,61 @@ class ObicoClient:
             if self._last_data:
                 return {**self._last_data, "connected": False, "error": self._last_error}
             return {"connected": False, "error": self._last_error}
+
+    @staticmethod
+    def _alert_summary(print_data):
+        if not print_data or not print_data.get("alerted_at"):
+            return None
+        return {key: print_data.get(key) for key in (
+            "id", "filename", "alerted_at", "alert_overwrite")}
+
+    def _latest_alert(self):
+        """Keep the last print's alert actionable after that print ends."""
+        try:
+            response = self._session.get(
+                f"{self.server_url}/api/v1/prints/",
+                params={"filter_by_printer_ids[]": self.printer_id, "limit": 1},
+                timeout=5,
+            )
+            if response.status_code == 200:
+                prints = response.json()
+                if isinstance(prints, list) and prints:
+                    return self._alert_summary(prints[0])
+        except Exception:
+            logger.debug("Obico latest alert unavailable")
+        return None
+
+    def submit_feedback(self, print_id: int, verdict: str) -> dict:
+        """Save feedback on an exact print; never issue a printer command."""
+        if verdict not in ("FAILED", "NOT_FAILED"):
+            raise ValueError("Choose failure or false alarm")
+        if not self._ensure_session():
+            raise ValueError("Could not sign into Obico")
+        endpoint = f"{self.server_url}/api/v1/prints/{print_id}/"
+        try:
+            response = self._session.get(endpoint, timeout=10, allow_redirects=False)
+            if response.status_code != 200:
+                raise ValueError("Could not read this print from Obico")
+            record = response.json()
+            printer = record.get("printer") or {}
+            if not isinstance(printer, dict) or printer.get("id") != self.printer_id:
+                raise ValueError("This print belongs to a different printer")
+            if not record.get("alerted_at"):
+                raise ValueError("Obico has not reported a failure alert for this print")
+            response = self._session.patch(
+                endpoint, json={"alert_overwrite": verdict},
+                headers={"X-CSRFToken": self._session.cookies.get("csrftoken", ""),
+                         "Referer": self.server_url + "/"},
+                timeout=10, allow_redirects=False,
+            )
+            if response.status_code != 200:
+                raise ValueError(f"Obico did not save feedback (HTTP {response.status_code})")
+            saved = response.json()
+            if saved.get("id") != print_id or saved.get("alert_overwrite") != verdict:
+                raise ValueError("Obico did not confirm the feedback; refresh before retrying")
+            return self._alert_summary(saved)
+        except requests.RequestException:
+            raise ValueError("Could not reach Obico to save feedback") from None
 
     def _fetch_prediction(self, print_id: int) -> dict:
         """Get the latest AI detection score for a print."""
@@ -265,10 +325,10 @@ class ObicoClient:
                     latest = predictions[-1]
                     fields = latest.get("fields", latest)
                     return {
-                        "normalized_p": fields.get("normalized_p", 0),
-                        "current_p": fields.get("current_p", 0),
-                        "ewm_mean": fields.get("ewm_mean", 0),
+                        "normalized_p": fields.get("normalized_p"),
+                        "current_p": fields.get("current_p"),
+                        "ewm_mean": fields.get("ewm_mean"),
                     }
         except Exception as e:
             logger.debug(f"Obico prediction fetch error: {e}")
-        return {"normalized_p": 0}
+        return {"normalized_p": None}

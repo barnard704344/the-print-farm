@@ -937,6 +937,14 @@ separately from the farm's notification endpoints. See
 | POST | `/api/obico/config/<name>` | Save Obico config |
 | POST | `/api/obico/test` | Test Obico connection |
 | POST | `/api/obico/create/<name>` | Register/connect a configured Bambu printer |
+| POST | `/api/obico/feedback/<name>` | Save failure/false-alarm feedback for an alerted print |
+
+**Feedback body:** `{"print_id": 69, "verdict": "FAILED"}`. The verdict must be
+`FAILED` or `NOT_FAILED`. Staff/admin authorization is required. The farm verifies
+that the print belongs to this printer and has an Obico alert, then updates
+that exact print's `alert_overwrite` in Obico. No printer command is sent.
+Success returns `{"ok": true, "alert": {...}, "message": "Feedback saved in Obico"}`;
+invalid input returns 400, unknown printers 404, and Obico failures 502.
 
 **Klipper Save Body** (the printer must already have a linked Obico agent):
 ```json

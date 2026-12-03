@@ -68,6 +68,57 @@ class ObicoSettingsTests(unittest.TestCase):
         self.assertTrue(response.get_json()["enabled"])
         self.assertEqual(response.get_json()["password"], "********")
 
+    def test_feedback_is_sent_using_saved_configuration(self):
+        with patch('src.obico_client.ObicoClient') as client:
+            client.return_value.submit_feedback.return_value = {"id": 69, "alert_overwrite": "FAILED"}
+            response = self.client.post('/api/obico/feedback/Voron', json={"print_id": 69, "verdict": "FAILED"})
+        self.assertEqual(response.status_code, 200)
+        client.assert_called_once_with('http://obico.test', 'operator@example.com', 'saved-secret', 3)
+        client.return_value.submit_feedback.assert_called_once_with(69, 'FAILED')
+
+    def test_feedback_denied_to_students_and_anonymous_users(self):
+        for role in ('student', None):
+            with self.client.session_transaction() as session:
+                session.clear()
+                if role:
+                    session['role'] = role
+            with patch('src.obico_client.ObicoClient') as client:
+                response = self.client.post('/api/obico/feedback/Voron', json={"print_id": 69, "verdict": "FAILED"})
+            self.assertEqual(response.status_code, 403)
+            client.assert_not_called()
+
+    def test_feedback_rejects_invalid_inputs_before_contacting_obico(self):
+        for data in ({'print_id': True, 'verdict': 'FAILED'}, {'print_id': 69, 'verdict': 'RESUME'},
+                     {'print_id': '69', 'verdict': 'FAILED'}, {'print_id': -1, 'verdict': 'FAILED'}):
+            with patch('src.obico_client.ObicoClient') as client:
+                response = self.client.post('/api/obico/feedback/Voron', json=data)
+            self.assertEqual(response.status_code, 400)
+            client.assert_not_called()
+
+    def test_feedback_remote_failure_is_not_reported_as_success(self):
+        with patch('src.obico_client.ObicoClient') as client:
+            client.return_value.submit_feedback.side_effect = ValueError('Obico did not save feedback')
+            response = self.client.post('/api/obico/feedback/Voron', json={'print_id': 69, 'verdict': 'FAILED'})
+        self.assertEqual(response.status_code, 502)
+        self.assertFalse(response.get_json()['ok'])
+
+    def test_saved_feedback_updates_only_the_matching_live_alert(self):
+        from types import SimpleNamespace
+        for live_id in (69, 70):
+            printer = self.farm.printer
+            printer.state = SimpleNamespace(obico={
+                'connected': True, 'alert': {'id': live_id, 'alerted_at': 'today'}})
+            printer.set_obico_status = MagicMock()
+            saved = {'id': 69, 'alerted_at': 'today', 'alert_overwrite': 'FAILED'}
+            with patch('src.obico_client.ObicoClient') as client:
+                client.return_value.submit_feedback.return_value = saved
+                response = self.client.post('/api/obico/feedback/Voron', json={'print_id': 69, 'verdict': 'FAILED'})
+            self.assertEqual(response.status_code, 200)
+            if live_id == 69:
+                printer.set_obico_status.assert_called_once_with({'connected': True, 'alert': saved})
+            else:
+                printer.set_obico_status.assert_not_called()
+
     def test_save_preserves_masked_password_and_applies_immediately(self):
         response = self.client.post("/api/obico/config/Voron", json={
             "enabled": True,

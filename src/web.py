@@ -3115,6 +3115,37 @@ def create_app(farm_manager, job_queue, camera_manager=None, admin_api_key=None,
         printer = _obico_printer(printer_name)
         return dict((printer or {}).get("obico") or {})
 
+    @app.route(prefix + "/api/obico/feedback/<name>", methods=["POST"])
+    @app.route("/api/obico/feedback/<name>", methods=["POST"])
+    @admin_required
+    def obico_feedback(name):
+        from .obico_client import ObicoClient
+        if not _obico_printer(name):
+            return jsonify(ok=False, message="Printer not found"), 404
+        data = request.get_json(silent=True) or {}
+        print_id, verdict = data.get("print_id"), data.get("verdict")
+        if type(print_id) is not int or print_id < 1 or verdict not in ("FAILED", "NOT_FAILED"):
+            return jsonify(ok=False, message="Select a print and failure or false alarm"), 400
+        cfg = _get_obico_config_for_printer(name)
+        if not all(cfg.get(key) for key in ("server", "username", "password", "printer_id")):
+            return jsonify(ok=False, message="Obico is not configured for this printer"), 400
+        try:
+            reader = ObicoClient(cfg["server"], cfg["username"], cfg["password"], cfg["printer_id"])
+            alert = reader.submit_feedback(print_id, verdict)
+            printer = farm_manager.get_printer(name)
+            state = getattr(printer, "state", None)
+            status = dict(getattr(state, "obico", {}) or {})
+            existing = status.get("alert") or {}
+            if (hasattr(printer, "set_obico_status") and alert and existing.get("id") == print_id
+                    and existing.get("alerted_at") == alert.get("alerted_at")):
+                printer.set_obico_status({**status, "alert": alert})
+            return jsonify(ok=True, alert=alert, message="Feedback saved in Obico")
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 502
+        except Exception:
+            logger.exception("Obico feedback could not be saved")
+            return jsonify(ok=False, message="Could not save feedback in Obico"), 502
+
     @app.route(prefix + "/api/obico/config/<name>", methods=["GET"])
     @app.route("/api/obico/config/<name>", methods=["GET"])
     @admin_required

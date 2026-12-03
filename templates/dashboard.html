@@ -1251,27 +1251,43 @@
         /* Obico AI Detection Section */
         .obico-section {
             margin-bottom: 12px;
-            padding: 12px 0 0;
+            padding-top: 12px;
             background: transparent;
             border-top: 1px solid var(--line-soft);
-            border-radius: 0;
+            display: grid;
+            gap: 10px;
+            font-size: 12px;
+            line-height: 1.5;
+            min-width: 0;
         }
 
-        .obico-header {
+        .obico-header, .obico-score-row {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 8px;
-            font-size: 12px;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .obico-title { font-size: 13px; font-weight: 600; }
+        .obico-status {
+            padding: 2px 8px;
+            border-radius: 12px;
+            background: var(--accent-dim);
+            color: var(--accent);
+            font-size: 11px;
             font-weight: 600;
         }
+        .obico-status-idle { background: var(--bg); color: var(--text-muted); }
+        .obico-score { color: var(--text-muted); }
+        .obico-score-value { color: var(--text); font-variant-numeric: tabular-nums; }
 
         .obico-bar-track {
             height: 6px;
-            background: rgba(255,255,255,0.08);
+            background: var(--border);
             border-radius: 3px;
             overflow: hidden;
-            margin-bottom: 6px;
+            margin-top: 6px;
         }
 
         .obico-bar-fill {
@@ -1279,17 +1295,53 @@
             border-radius: 3px;
             transition: width 0.3s, background 0.3s;
         }
+        .obico-ok { background: var(--accent); }
+        .obico-warning { background: var(--warning); }
+        .obico-danger { background: var(--danger); }
 
         .obico-details {
-            display: flex;
-            justify-content: space-between;
-            font-size: 10px;
-            color: var(--text-muted);
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            gap: 4px 12px;
+            margin: 0;
+            font-size: 11px;
         }
-
+        .obico-details dt { color: var(--text-muted); }
+        .obico-details dd { margin: 0; overflow-wrap: anywhere; }
         .obico-alert {
-            color: var(--danger);
-            font-weight: 600;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-left: 3px solid var(--warning);
+            border-radius: 6px;
+            display: grid;
+            gap: 8px;
+        }
+        .obico-alert-failed { border-left-color: var(--danger); }
+        .obico-alert-ok { border-left-color: var(--accent); }
+        .obico-alert-title { font-size: 12px; font-weight: 600; }
+        .obico-alert-failed .obico-alert-title { color: var(--danger); }
+        .obico-alert-ok .obico-alert-title { color: var(--accent); }
+        .obico-feedback-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+        .obico-note { margin: 0; font-size: 11px; color: var(--text-muted); }
+        .obico-feedback-change {
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: var(--text-muted);
+            font: inherit;
+            font-size: 11px;
+            text-decoration: underline;
+            text-underline-offset: 3px;
+            cursor: pointer;
+            justify-self: start;
+        }
+        .obico-feedback-change:hover { color: var(--text); }
+        [data-theme="light"] .obico-alert-ok .obico-alert-title,
+        [data-theme="light"] .obico-status:not(.obico-status-idle) { color: #15803d; }
+        .obico-issues { display: grid; gap: 4px; color: var(--warning); font-size: 11px; }
+        .obico-issues p { margin: 0; overflow-wrap: anywhere; }
+        @media (max-width: 480px) {
+            .obico-feedback-actions > .btn { flex: 1 1 140px; white-space: normal; }
         }
 
         /* Filament Controls */
@@ -6090,36 +6142,92 @@
             `;
         }
 
+        const obicoFeedbackPending = new Set();
+        const obicoFeedbackEditing = new Set();
+
+        function toggleObicoFeedback(name, printId) {
+            const key = name + ':' + printId;
+            if (obicoFeedbackPending.has(key)) return;
+            if (obicoFeedbackEditing.has(key)) obicoFeedbackEditing.delete(key);
+            else obicoFeedbackEditing.add(key);
+            return refreshPrinters();
+        }
+
+        async function sendObicoFeedback(name, printId, verdict) {
+            const key = name + ':' + printId;
+            if (obicoFeedbackPending.has(key)) return;
+            obicoFeedbackPending.add(key);
+            try {
+                await refreshPrinters();
+                const response = await fetch(BASE + '/api/obico/feedback/' + encodeURIComponent(name), {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({print_id: printId, verdict}),
+                });
+                const data = await response.json();
+                if (!response.ok || !data.ok) throw new Error(data.message || 'Could not save feedback');
+                obicoFeedbackEditing.delete(key);
+                showToast('Feedback saved in Obico', 'success');
+            } catch (error) {
+                showToast(error.message || 'Could not save feedback in Obico', 'error');
+            } finally {
+                obicoFeedbackPending.delete(key);
+                await refreshPrinters();
+            }
+        }
+
         function renderObicoSection(name, p) {
             if (!p.obico || !Object.keys(p.obico).length) return '';
             const o = p.obico;
-            if (!o.connected) return `<div class="obico-section" data-field="obico">Obico: ${escapeHtml(o.error || 'Connecting…')}</div>`;
+            if (!o.connected) return `<div class="obico-section" data-field="obico"><div class="obico-header"><span class="obico-title">Obico AI</span><span class="obico-status obico-status-idle">${o.error ? 'Unavailable' : 'Connecting'}</span></div><p class="obico-note">${escapeHtml(o.error || 'Connecting to Obico…')}</p></div>`;
             const score = o.normalized_p != null ? Math.round(o.normalized_p * 100) : null;
             let barClass = 'obico-ok';
             if (score != null) {
                 if (score > 70) barClass = 'obico-danger';
                 else if (score > 30) barClass = 'obico-warning';
             }
-            const watchIcon = o.watching ? '👁️ Watching' : '⏸️ Paused';
-            const actionLabel = o.action_on_failure ? `Action: ${o.action_on_failure}` : '';
+            const watchLabel = !o.current_print ? 'Idle' : o.watching ? 'Watching' : 'Detection paused';
+            const actionLabel = ({NONE: 'Notify only', PAUSE: 'Pause print', CANCEL: 'Cancel print'})[o.action_on_failure] || o.action_on_failure || '';
             const scoreLabel = score != null ? `${score}%` : '—';
             const printName = o.current_print ? (o.current_print.filename || `#${o.current_print.id || ''}`) : '';
-            const printInfo = printName ? `<span style="opacity:.7">${escapeHtml(printName)}</span>` : '';
+            const alert = o.alert;
+            const printInfo = printName && (!alert || alert.id !== o.current_print.id)
+                ? `<dt>Current print</dt><dd>${escapeHtml(printName)}</dd>` : '';
+            const feedback = alert && alert.alert_overwrite;
+            const pending = alert && obicoFeedbackPending.has(name + ':' + alert.id);
+            const feedbackLabel = feedback === 'FAILED' ? 'Confirmed failure' : feedback === 'NOT_FAILED' ? 'False alarm · print is OK' : '';
+            const alertTone = feedback === 'FAILED' ? 'obico-alert-failed' : feedback === 'NOT_FAILED' ? 'obico-alert-ok' : '';
+            const editing = alert && obicoFeedbackEditing.has(name + ':' + alert.id);
+            const changeFeedback = isAdmin && alert && Number.isInteger(alert.id) && feedbackLabel && !editing && !pending;
+            const feedbackButtons = changeFeedback ? `
+                <button class="obico-feedback-change" onclick="toggleObicoFeedback(${escapeHtml(JSON.stringify(name))}, ${alert.id})">Change feedback</button>` : isAdmin && alert && Number.isInteger(alert.id) ? `
+                <div class="obico-feedback-actions">
+                    <button class="btn btn-sm" ${pending ? 'disabled' : ''} onclick="sendObicoFeedback(${escapeHtml(JSON.stringify(name))}, ${alert.id}, 'FAILED')">Yes, it’s a failure</button>
+                    <button class="btn btn-sm" ${pending ? 'disabled' : ''} onclick="sendObicoFeedback(${escapeHtml(JSON.stringify(name))}, ${alert.id}, 'NOT_FAILED')">No, print is OK</button>
+                    ${feedbackLabel && !pending ? `<button class="btn btn-sm" onclick="toggleObicoFeedback(${escapeHtml(JSON.stringify(name))}, ${alert.id})">Cancel</button>` : ''}
+                </div><p class="obico-note" role="status">${pending ? 'Saving feedback…' : 'Saves feedback to Obico. Printer controls are separate.'}</p>` : '';
+            const issues = [o.camera_error, o.command_error, o.results_connected === false ? 'Detection results unavailable' : ''].filter(Boolean);
+            const alertDate = alert ? new Date(alert.alerted_at) : null;
+            const alertTime = alertDate && !Number.isNaN(alertDate.getTime())
+                ? alertDate.toLocaleString(undefined, {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}) : '';
 
             return `
                 <div class="obico-section" data-field="obico">
                     <div class="obico-header">
-                        <span>🤖 Obico AI · ${watchIcon}</span>
-                        <span>${escapeHtml(actionLabel)}</span>
+                        <span class="obico-title">Obico AI</span>
+                        <span class="obico-status ${!o.current_print || !o.watching ? 'obico-status-idle' : ''}">${watchLabel}</span>
                     </div>
-                    <div class="obico-meter">
-                        <div class="obico-bar ${barClass}" style="width:${score != null ? score : 0}%"></div>
+                    <div>
+                        <div class="obico-score-row"><span class="obico-score">Failure likelihood</span><strong class="obico-score-value">${scoreLabel}</strong></div>
+                        <div class="obico-bar-track" aria-hidden="true"><div class="obico-bar-fill ${barClass}" style="width:${score != null ? score : 0}%"></div></div>
                     </div>
-                    <div style="display:flex;justify-content:space-between;font-size:.82rem;margin-top:2px;">
-                        <span class="obico-score">Failure likelihood: ${scoreLabel}</span>
-                        ${printInfo}
-                    </div>
-                    ${o.bridge ? `<div style="font-size:.8rem;margin-top:4px;">${o.remote_control ? 'Obico control enabled' : 'Monitoring only'}${o.camera_error ? ' · ' + escapeHtml(o.camera_error) : ''}${o.command_error ? ' · ' + escapeHtml(o.command_error) : ''}${o.results_connected === false ? ' · Detection results unavailable' : ''}</div>` : ''}
+                    ${actionLabel || o.bridge || printInfo ? `<dl class="obico-details">${actionLabel ? `<dt>On detection</dt><dd>${escapeHtml(actionLabel)}</dd>` : ''}${o.bridge ? `<dt>Control</dt><dd>${o.remote_control ? 'Obico control enabled' : 'Monitoring only'}</dd>` : ''}${printInfo}</dl>` : ''}
+                    ${issues.length ? `<div class="obico-issues">${issues.map(issue => `<p>${escapeHtml(issue)}</p>`).join('')}</div>` : ''}
+                    ${alert ? `<div class="obico-alert ${alertTone}">
+                        <div class="obico-alert-title">${feedbackLabel || 'Possible print failure'}</div>
+                        <dl class="obico-details"><dt>Print</dt><dd>${escapeHtml(alert.filename || 'Print #' + alert.id)}</dd>${alertTime ? `<dt>Detected</dt><dd>${escapeHtml(alertTime)}</dd>` : ''}</dl>
+                        ${feedbackLabel ? '<p class="obico-note">Saved in Obico</p>' : ''}
+                        ${feedbackButtons}
+                    </div>` : ''}
                 </div>
             `;
         }

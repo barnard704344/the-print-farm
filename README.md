@@ -16,6 +16,11 @@ previews work without it. Only users who want Obico's AI print-failure detection
 need to install and connect a separate Obico server. Native setup installs the
 farm-side integration dependencies automatically.
 
+Current `main` adds a clearer Obico panel and staff feedback controls for
+confirming a detected failure or marking a false alarm directly in Obico.
+See the [feedback guide](docs/bambu-obico.md#respond-to-a-failure-alert-from-the-dashboard)
+and [desktop/mobile screenshots](docs/screenshots.md#obico-failure-detection-and-feedback).
+
 This README acts as a documentation index. Detailed information is split across the docs pages below.
 
 ## Documentation Menu

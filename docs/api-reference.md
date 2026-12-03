@@ -42,6 +42,13 @@ account/printer access, not AI analysis or email delivery. See the
 [Obico API contract](../API.md#obico-config) and
 [server prerequisites and live checks](bambu-obico.md).
 
+Staff/admin clients can submit Obico failure feedback with
+`POST /api/obico/feedback/<name>` and a body such as
+`{"print_id": 101, "verdict": "NOT_FAILED"}`. The accepted verdicts are `FAILED`
+and `NOT_FAILED`. The farm verifies the print's printer identity and alert
+before saving feedback in Obico; this endpoint does not issue printer commands.
+See the [full feedback contract](../API.md#obico-config).
+
 OrcaSlicer uses a personal upload-only key copied from **OrcaSlicer Setup →
 Connection Details** by logged-in approved students and staff. Uploads are
 attributed to the key owner. The legacy shared `web.orca_api_key` is still

@@ -5,6 +5,15 @@ changes to The Print Farm.
 
 ## Unreleased
 
+- Obico printer cards use aligned status details, a working likelihood meter,
+  and a separate alert panel with wrapping filenames and mobile-friendly controls.
+  New desktop dark/light and mobile screenshots document the updated panel.
+- Staff can confirm Obico failure alerts or mark them as false alarms from the
+  printer card, including the last completed print. Feedback is saved against
+  the exact print in Obico; printer controls remain separate.
+- Obico failure likelihood uses the live printer score instead of reporting
+  an empty prediction history as 0%. Missing scores display as a dash.
+
 ## v1.0.18 - 2026-12-02 - Reliable setup, Bambu recovery and complete previews
 
 ### Added

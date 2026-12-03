@@ -136,6 +136,53 @@ class ObicoClientTests(unittest.TestCase):
         self.assertFalse(status["connected"])
         self.assertEqual(status["error"], "Obico printer ID 2 was not found")
 
+    def test_live_printer_score_takes_priority_over_prediction_history(self):
+        for score in (0.69608275229081, 0):
+            with self.subTest(score=score):
+                client = self.registration_client()
+                response = Mock(status_code=200)
+                response.json.return_value = {
+                    "current_print": {"id": 69, "filename": "test"},
+                    "normalized_p": score,
+                }
+                client._session.get.return_value = response
+                self.assertEqual(client.fetch_status()["normalized_p"], score)
+                client._session.get.assert_called_once()
+
+    def test_older_server_can_supply_score_from_prediction_history(self):
+        for prediction in ({"normalized_p": 0.8}, {"fields": {"normalized_p": 0.8}}):
+            with self.subTest(prediction=prediction):
+                client = self.registration_client()
+                printer, history = Mock(status_code=200), Mock(status_code=200)
+                printer.json.return_value = {"current_print": {"id": 69}}
+                history.json.return_value = [prediction]
+                client._session.get.side_effect = [printer, history]
+                self.assertEqual(client.fetch_status()["normalized_p"], 0.8)
+
+    def test_missing_predictions_are_unknown_instead_of_zero(self):
+        for history in ([], [{"fields": {"current_p": 0.2}}]):
+            client = self.registration_client()
+            printer, predictions = Mock(status_code=200), Mock(status_code=200)
+            printer.json.return_value = {"current_print": {"id": 69}, "normalized_p": None}
+            predictions.json.return_value = history
+            client._session.get.side_effect = [printer, predictions]
+            self.assertIsNone(client.fetch_status()["normalized_p"])
+
+    def test_prediction_failure_does_not_report_zero(self):
+        client = self.registration_client()
+        printer = Mock(status_code=200)
+        printer.json.return_value = {"current_print": {"id": 69}}
+        for failure in (Mock(status_code=500), RuntimeError("unavailable")):
+            client._session.get.side_effect = [printer, failure]
+            self.assertIsNone(client.fetch_status()["normalized_p"])
+
+    def test_idle_printer_does_not_show_a_previous_print_score(self):
+        client = self.registration_client()
+        response = Mock(status_code=200)
+        response.json.return_value = {"current_print": None, "normalized_p": 0.9}
+        client._session.get.return_value = response
+        self.assertIsNone(client.fetch_status()["normalized_p"])
+
     def test_request_failure_marks_cached_data_unavailable(self):
         client = ObicoClient("http://obico.test", "user", "secret", 3)
         client._last_data = {"connected": True, "state": "Printing"}
@@ -147,6 +194,78 @@ class ObicoClientTests(unittest.TestCase):
         self.assertFalse(status["connected"])
         self.assertEqual(status["state"], "Printing")
         self.assertIn("network unavailable", status["error"])
+
+    def test_current_alert_exposes_feedback_without_private_printer_fields(self):
+        client = self.registration_client()
+        response = Mock(status_code=200)
+        response.json.return_value = {"normalized_p": 0.7, "current_print": {
+            "id": 69, "filename": "dog", "alerted_at": "2026-12-03T02:19:36Z",
+            "alert_overwrite": "FAILED", "printer": {"auth_token": "secret"}}}
+        client._session.get.return_value = response
+        alert = client.fetch_status()["alert"]
+        self.assertEqual(alert["id"], 69)
+        self.assertEqual(alert["alert_overwrite"], "FAILED")
+        self.assertNotIn("printer", alert)
+
+    def test_idle_printer_loads_last_print_alert(self):
+        client = self.registration_client()
+        printer, history = Mock(status_code=200), Mock(status_code=200)
+        printer.json.return_value = {"current_print": None}
+        history.json.return_value = [{"id": 69, "alerted_at": "today"}]
+        client._session.get.side_effect = [printer, history]
+        self.assertEqual(client.fetch_status()["alert"]["id"], 69)
+        self.assertEqual(client._session.get.call_args.kwargs["params"], {
+            "filter_by_printer_ids[]": 0, "limit": 1})
+
+    def test_feedback_patches_exact_print_for_both_verdicts(self):
+        for verdict in ("FAILED", "NOT_FAILED"):
+            client = self.registration_client()
+            client.printer_id = 3
+            client._session.cookies = {"csrftoken": "csrf-token"}
+            record = {"id": 69, "printer": {"id": 3}, "alerted_at": "today"}
+            original, saved = Mock(status_code=200), Mock(status_code=200)
+            original.json.return_value = record
+            saved.json.return_value = {**record, "alert_overwrite": verdict}
+            client._session.get.return_value = original
+            client._session.patch.return_value = saved
+            self.assertEqual(client.submit_feedback(69, verdict)["alert_overwrite"], verdict)
+            args = client._session.patch.call_args
+            self.assertTrue(args.args[0].endswith('/prints/69/'))
+            self.assertEqual(args.kwargs["json"], {"alert_overwrite": verdict})
+            self.assertEqual(args.kwargs["headers"]["X-CSRFToken"], "csrf-token")
+            client._session.post.assert_not_called()
+
+    def test_feedback_rejects_other_printers_and_prints_without_alerts(self):
+        for record in ({"printer": {"id": 8}, "alerted_at": "today"},
+                       {"printer": {"id": 0}, "alerted_at": None}):
+            client = self.registration_client()
+            response = Mock(status_code=200)
+            response.json.return_value = record
+            client._session.get.return_value = response
+            with self.assertRaises(ValueError):
+                client.submit_feedback(69, "FAILED")
+            client._session.patch.assert_not_called()
+
+    def test_feedback_rejects_bad_verdict_and_reports_remote_rejection(self):
+        client = self.registration_client()
+        with self.assertRaises(ValueError):
+            client.submit_feedback(69, "RESUME")
+        client._session.get.assert_not_called()
+        response = Mock(status_code=200)
+        response.json.return_value = {"id": 69, "printer": {"id": 0}, "alerted_at": "today"}
+        client._session.get.return_value = response
+        client._session.patch.return_value = Mock(status_code=403)
+        with self.assertRaisesRegex(ValueError, "HTTP 403"):
+            client.submit_feedback(69, "NOT_FAILED")
+
+    def test_feedback_requires_confirmation_from_obico(self):
+        client = self.registration_client()
+        response = Mock(status_code=200)
+        response.json.return_value = {"id": 69, "printer": {"id": 0}, "alerted_at": "today"}
+        client._session.get.return_value = response
+        client._session.patch.return_value = response
+        with self.assertRaisesRegex(ValueError, "did not confirm"):
+            client.submit_feedback(69, "FAILED")
 
 
 if __name__ == "__main__":

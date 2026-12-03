@@ -1,12 +1,37 @@
 # Dashboard Screenshots
 
-These screenshots show the current dashboard as of 17 November 2026. They were
+The full-dashboard screenshots were captured on 17 November 2026. They were
 captured in Chromium from the application’s rendered interface using sample
 printer states, an example hostname, a demo account, and a dummy API key.
 The same camera preview is reused across the example printer cards. Current
 `main` may include newer controls; these images do not show the subsequent
 Bambu Obico registration flow. See the [Obico guide](bambu-obico.md) for current
 setup instructions.
+
+The Obico detail screenshots below were captured on **3 December 2026** from
+the current dashboard's rendered component, using sample printer and print data.
+
+## Obico Failure Detection and Feedback
+
+The Obico panel separates its status, failure likelihood, configured detection
+action, and alert details. The examples show an unanswered alert, a confirmed
+failure on an idle printer, and a false alarm. Filenames wrap within the card.
+
+Staff see **Yes, it’s a failure** and **No, print is OK** until a verdict is
+saved in Obico. Saved verdicts replace those choices with **Change feedback**.
+Feedback saved directly in Obico is also reflected here. The score is the
+latest analysis, while the verdict records the operator's assessment; they
+can differ. Idle printers display a dash rather than a zero score.
+
+![Dark Obico panels showing an unanswered alert, confirmed failure, and false alarm](images/obico-detection-dark.png)
+
+![The same Obico alert and feedback states in the light theme](images/obico-detection-light.png)
+
+![Obico alert and saved feedback panels on a mobile screen](images/obico-detection-mobile-dark.png)
+
+These focused captures use an 1100-pixel desktop viewport and a 390-pixel
+mobile viewport. See [responding to Obico alerts](bambu-obico.md#respond-to-a-failure-alert-from-the-dashboard)
+for the complete feedback workflow.
 
 ## Dark Theme
 

@@ -131,6 +131,37 @@ camera-based failure detection cannot operate. Notification delivery also
 depends on the worker and mail service. Do not create a hazardous print fault
 just to test delivery.
 
+## Respond to a failure alert from the dashboard
+
+The Obico section on each printer card groups the connection/detection status,
+failure likelihood, configured response, and alert information. **Watching**
+means detection is enabled for a current print; **Idle** means no current print
+is reported by Obico. **Control** shows whether the farm permits remote Obico
+printer commands. This permission is separate from the configured **On detection**
+action.
+
+Failure likelihood comes from Obico's live printer score, with prediction
+history used for older servers. Missing analysis and idle printers show a dash.
+The score describes the latest analysis, rather than a print's historical
+outcome or the operator's saved verdict.
+
+When Obico reports a possible failure, its section on the printer card shows
+the print name, alert time, and any saved feedback. Staff can select **Yes, it’s
+a failure** or **No, print is OK** to save that verdict in Obico. The buttons
+also remain available for the last print after it ends, until another print
+starts. After a verdict is saved, the card shows it with **Change feedback**
+instead of the two choice buttons. Select **Change feedback** to correct it.
+
+Feedback applies to the displayed print only. It does not resume, cancel, or
+mute a print; use the printer controls separately. The dashboard confirms a
+save only after Obico accepts it. If Obico is unavailable, an error is shown
+and the buttons can be retried. Feedback already recorded in Obico appears
+automatically on the next results poll; there is no need to submit it twice.
+
+![Obico panels with pending, confirmed-failure, and false-alarm feedback](images/obico-detection-dark.png)
+
+See [desktop, light-theme and mobile examples](screenshots.md#obico-failure-detection-and-feedback).
+
 ## Test with a normal short print
 
 1. Start a short print through your usual slicer. Check that Obico shows the
@@ -184,6 +215,9 @@ required.
   camera access. Stale/duplicate frames are skipped instead of analysed again.
 - **Detection results unavailable:** check the account login and printer
   ownership. Status/snapshot transport uses the separate agent token.
+- **Failure likelihood:** the dashboard uses Obico's live printer score. It
+  falls back to prediction history on older servers; absent results display
+  as a dash, not 0%. The score reflects the latest analysis, not an alert history.
 - **Connected but no detection:** confirm an active print, recent camera uploads,
   and a working Obico ML backend/model and task worker. A connection test checks
   account/printer access, not AI processing. Idle printers do not upload AI frames.
