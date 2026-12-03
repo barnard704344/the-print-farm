@@ -3222,6 +3222,7 @@ def create_app(farm_manager, job_queue, camera_manager=None, admin_api_key=None,
         return jsonify({
             "timezone": ui.get("timezone", ""),
             "locale": ui.get("locale", "en-AU"),
+            "job_auto_clear_days": ui.get("job_auto_clear_days", 0),
             "failed_printer_timeout_minutes": ui.get(
                 "failed_printer_timeout_minutes", 5
             ),
@@ -3237,6 +3238,14 @@ def create_app(farm_manager, job_queue, camera_manager=None, admin_api_key=None,
         try:
             file_config = load_yaml_config(config_path)
             ui = file_config.get("ui", {})
+            if "job_auto_clear_days" in data:
+                days = data["job_auto_clear_days"]
+                if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= 3650:
+                    return jsonify({
+                        "ok": False,
+                        "message": "Auto-clear must be a whole number between 0 and 3650 days.",
+                    }), 400
+                ui["job_auto_clear_days"] = days
             if "timezone" in data:
                 ui["timezone"] = data["timezone"].strip()
             if "locale" in data:

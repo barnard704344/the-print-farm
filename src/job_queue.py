@@ -8,7 +8,7 @@ import logging
 import os
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Optional
 
@@ -427,6 +427,32 @@ class JobQueue:
                 except OSError:
                     pass
             return True
+
+    def clear_expired_jobs(self, days: int, now: Optional[datetime] = None) -> int:
+        """Remove old waiting/history records, preserving active jobs and files."""
+        if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= 3650:
+            raise ValueError("Auto-clear must be a whole number between 0 and 3650 days.")
+        if days == 0:
+            return 0
+        cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
+        with self._lock:
+            conn = self._get_conn()
+            try:
+                result = conn.execute(
+                    """DELETE FROM jobs
+                       WHERE status IN ('queued', 'completed', 'failed', 'cancelled')
+                         AND julianday(CASE WHEN status = 'queued' THEN created_at
+                             ELSE COALESCE(NULLIF(completed_at, ''), created_at) END)
+                             < julianday(?)""",
+                    (cutoff,),
+                )
+                conn.commit()
+                removed = result.rowcount
+            finally:
+                conn.close()
+        if removed:
+            logger.info("Auto-cleared %s jobs older than %s days", removed, days)
+        return removed
 
     def get_stats(self) -> dict:
         conn = self._get_conn()

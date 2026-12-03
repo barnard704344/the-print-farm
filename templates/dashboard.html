@@ -3025,9 +3025,9 @@
 
             <!-- Display Preferences -->
             <div class="setup-section settings-panel" data-settings-panel="system" data-settings-first style="max-width:700px; margin-top:32px;">
-                <h3 style="margin-bottom:16px;">Display Preferences</h3>
+                <h3 style="margin-bottom:16px;">System Preferences</h3>
                 <p style="color:var(--text-muted); font-size:13px; margin-bottom:20px;">
-                    Controls how dates and times are shown across the dashboard.
+                    Set display preferences, printer cooldown and automatic queue cleanup.
                 </p>
                 <div style="display:flex; flex-direction:column; gap:14px;">
                     <div>
@@ -3040,6 +3040,13 @@
                         <input type="number" id="failedPrinterTimeout" class="ad-input" min="0" max="1440" step="1" value="5" style="max-width:160px;">
                         <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">
                             After this delay, a connected failed printer is shown as Ready and can receive a staff-approved job. Use 0 to disable automatic clearing.
+                        </div>
+                    </div>
+                    <div>
+                        <label for="jobAutoClearDays" style="font-size:12px; color:var(--text-muted); display:block; margin-bottom:4px;">Auto-clear jobs after (days)</label>
+                        <input type="number" id="jobAutoClearDays" class="ad-input" min="0" max="3650" step="1" value="0" style="max-width:160px;">
+                        <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">
+                            Removes waiting, unprinted jobs after this many days in the queue, and finished jobs after this many days in history. Uploads and prints in progress are kept. Library files are kept. Use 0 to turn off. Cleanup runs every minute.
                         </div>
                     </div>
                     <div style="display:flex; gap:8px; margin-top:4px;">
@@ -4877,6 +4884,8 @@
                 if (sel) sel.value = data.timezone || '';
                 const timeout = document.getElementById('failedPrinterTimeout');
                 if (timeout) timeout.value = data.failed_printer_timeout_minutes ?? 5;
+                const autoClear = document.getElementById('jobAutoClearDays');
+                if (autoClear) autoClear.value = data.job_auto_clear_days ?? 0;
             } catch (e) {}
         }
 
@@ -4892,6 +4901,7 @@
                         timezone: tz,
                         locale: 'en-AU',
                         failed_printer_timeout_minutes: failureTimeout,
+                        job_auto_clear_days: document.getElementById('jobAutoClearDays').valueAsNumber,
                     }),
                 });
                 const data = await res.json();
@@ -5837,9 +5847,9 @@
                 alert(res.message || 'Could not confirm the plate is clear');
                 return;
             }
-            lastPrinterNames = [];  // Force full rebuild so send menus update
-            refreshPrinters();
-            refreshJobs();
+            lastPrinterNames = [];  // Force full rebuild of the printer cards
+            await refreshPrinters();
+            await refreshJobs();
         }
 
         async function togglePlateClearRequired(name, required) {
@@ -7558,7 +7568,7 @@
                 : (isAdmin
                     ? latestJobs.filter(job => String(job.status || '').toLowerCase() !== 'queued')
                     : latestJobs);
-            const key = JSON.stringify([jobQueueView, isAdmin, queuedJobsVisibleCount, jobs]);
+            const key = JSON.stringify([jobQueueView, isAdmin, queuedJobsVisibleCount, jobs, availablePrinters]);
             if (skipIfUnchanged && key === lastJobViewKey) return;
             lastJobViewKey = key;
 
@@ -8048,6 +8058,12 @@
                         name,
                         status: p.display_status || p.status,
                     }));
+
+                // Send controls depend on printer availability as well as jobs.
+                // Keep an open selector intact until the user has finished with it.
+                if (!document.querySelector('.send-dropdown.open')) {
+                    renderCurrentJobView({ skipIfUnchanged: true });
+                }
             } catch (err) {
                 console.error('Failed to refresh printers:', err);
             }

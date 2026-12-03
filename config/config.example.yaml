@@ -157,6 +157,8 @@ ui:
   # A connected FAILED printer becomes READY after this delay.
   # Jobs are never resent automatically. Set to 0 to disable.
   failed_printer_timeout_minutes: 5
+  # Remove old waiting and finished job records; 0 disables cleanup. Files are kept.
+  job_auto_clear_days: 0
 
 logging:
   level: INFO

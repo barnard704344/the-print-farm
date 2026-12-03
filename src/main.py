@@ -538,9 +538,18 @@ def cmd_run(args, config: dict):
                         return msg
         return ""
 
+    next_queue_cleanup = 0.0
+
     # Main loop — handles pool auto-dispatch and print completion tracking
     try:
         while True:
+            if time.monotonic() >= next_queue_cleanup:
+                try:
+                    queue.clear_expired_jobs(config.get("ui", {}).get("job_auto_clear_days", 0))
+                except Exception:
+                    logger.exception("Automatic job queue cleanup failed")
+                next_queue_cleanup = time.monotonic() + 60
+
             # Flag build plates that need clearing after a print ends.
             try:
                 farm.update_plate_states()

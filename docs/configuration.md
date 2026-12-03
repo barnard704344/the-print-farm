@@ -47,10 +47,9 @@ button fills, and readable disabled labels. Compare both themes in
 [Dashboard Screenshots](screenshots.md). Theme selection is separate from the
 server-side display preferences below.
 
-## Display Preferences
+## System Preferences
 
-Control how dates and times are shown across the dashboard. Configure from
-**Settings → System → Display Preferences**.
+Configure from **Settings → System → System Preferences**.
 
 - **Timezone** — Select any IANA timezone (e.g. `Australia/Sydney`, `Europe/London`, `America/New_York`). Leave blank to auto-detect from each viewer's browser. The selected timezone is persisted server-side so all users see the same zone by default.
 - **Locale** — Controls date format. Currently fixed to `en-AU` (DD/MM/YYYY). Configurable via the API if needed.
@@ -59,15 +58,23 @@ Control how dates and times are shown across the dashboard. Configure from
   staff-approved job. This never resends a job automatically. Set it to `0` to
   keep failed printers blocked until their reported state changes. A real
   non-failed state clears the timer.
+- **Auto-clear jobs after (days)** — Removes waiting, unprinted jobs older than
+  this many days from submission, and completed, failed or cancelled jobs this
+  many days after finishing (submission time is used for legacy history without
+  a finish time). Uploading and printing jobs are never removed. Job cleanup
+  keeps uploaded files and the file library. Use `0` to disable (the default),
+  or a whole number from `1` to `3650`. Cleanup checks every minute and saved
+  changes take effect without restarting.
 
 ```yaml
 ui:
   timezone: Australia/Sydney
   locale: en-AU
   failed_printer_timeout_minutes: 5
+  job_auto_clear_days: 0
 ```
 
-Or configure from **Settings → System → Display Preferences** in the dashboard.
+Or configure from **Settings → System → System Preferences** in the dashboard.
 
 ## HTTPS Reverse Proxies
 
