@@ -29,7 +29,8 @@ from flask import Flask, Response, g, jsonify, render_template, request, send_fr
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
-from .config_store import load_config as load_yaml_config, save_config as save_yaml_config
+from .config_store import load_config as load_yaml_config, save_config as save_yaml_config, update_config
+from .access_requests import AccessRequests
 from .discovery import discover_printers, scan_subnet, get_local_subnets, test_bambu_connection, test_klipper_connection, scan_moonraker_port
 from .printer_models import printer_model_details
 from .job_names import printer_file_name
@@ -193,6 +194,18 @@ def create_app(farm_manager, job_queue, camera_manager=None, admin_api_key=None,
 
     def _get_student_access_config():
         return app_config.get("student_access", {})
+
+    access_request_lock = threading.RLock()
+    access_request_store = None
+
+    def _access_requests():
+        nonlocal access_request_store
+        with access_request_lock:
+            if access_request_store is None:
+                access_request_store = AccessRequests(getattr(
+                    job_queue, "db_path", app_config.get("queue", {}).get("db_path", "data/farm.db")
+                ))
+            return access_request_store
 
     def _normalise_access_name(value):
         return re.sub(r"\s+", " ", str(value or "").strip()).lower()
@@ -737,6 +750,7 @@ def create_app(farm_manager, job_queue, camera_manager=None, admin_api_key=None,
             "has_local_users": bool(app_config.get("local_users")),
             "print_allowed": print_allowed,
             "print_denied_reason": print_denied_reason,
+            "can_request_access": role == "student" and not print_allowed and not _is_student_banned(),
         })
 
     @app.route(prefix + "/api/orca/api-key")
@@ -2980,6 +2994,74 @@ def create_app(farm_manager, job_queue, camera_manager=None, admin_api_key=None,
 
     # ── Student Print Access Config API ───────────────────
 
+    @app.route(prefix + "/api/student-access/requests", methods=["GET"])
+    @app.route("/api/student-access/requests", methods=["GET"])
+    @login_required
+    def student_access_requests():
+        if is_admin() or _check_admin_api_key():
+            return jsonify({"requests": _access_requests().pending()})
+        if session.get("role") != "student":
+            return jsonify({"ok": False, "message": "Student login required"}), 403
+        allowed = has_print_access()
+        return jsonify({
+            "request": _access_requests().get(username=session.get("username", "")),
+            "can_request": not allowed and not _is_student_banned(),
+            "print_allowed": allowed,
+        })
+
+    @app.route(prefix + "/api/student-access/requests", methods=["POST"])
+    @app.route("/api/student-access/requests", methods=["POST"])
+    @login_required
+    def student_access_request_submit():
+        username = str(session.get("username") or "").strip()
+        if session.get("role") != "student" or not username:
+            return jsonify({"ok": False, "message": "Student login required"}), 403
+        with access_request_lock:
+            if _is_student_banned():
+                return jsonify({"ok": False, "message": "Print access has been removed. Speak to a staff member."}), 403
+            if has_print_access():
+                return jsonify({"ok": True, "already_approved": True})
+            record = _access_requests().submit(username, str(session.get("display_name") or username))
+        return jsonify({"ok": True, "request": record})
+
+    @app.route(prefix + "/api/student-access/requests/<int:request_id>/review", methods=["POST"])
+    @app.route("/api/student-access/requests/<int:request_id>/review", methods=["POST"])
+    @staff_session_required
+    def student_access_request_review(request_id):
+        decision = (request.get_json(silent=True) or {}).get("decision")
+        if decision not in ("approved", "declined"):
+            return jsonify({"ok": False, "message": "Choose Approve or Decline"}), 400
+        with access_request_lock:
+            store = _access_requests()
+            record = store.get(request_id=request_id)
+            if not record:
+                return jsonify({"ok": False, "message": "Access request not found"}), 404
+            if record["status"] != "pending":
+                return jsonify({"ok": False, "message": "This request has already been reviewed"}), 409
+            if decision == "approved":
+                def approve(file_config):
+                    access = file_config.setdefault("student_access", {})
+                    names = {_normalise_access_name(record["username"]), _normalise_access_name(record["display_name"])}
+                    if names.intersection(_access_entries(access.get("banlist", []))):
+                        raise ValueError("This student is on the ban list. Update the ban list before approving access.")
+                    allowlist = list(access.get("allowlist", []))
+                    if _normalise_access_name(record["username"]) not in _access_entries(allowlist):
+                        allowlist.append(record["username"])
+                    access["allowlist"] = allowlist
+                try:
+                    saved = update_config(os.environ.get("FARM_CONFIG", "config/config.yaml"), approve)
+                except ValueError as exc:
+                    return jsonify({"ok": False, "message": str(exc)}), 409
+                except Exception:
+                    logger.exception("Could not approve student access request %s", request_id)
+                    return jsonify({"ok": False, "message": "Could not save approval. Please try again."}), 500
+                app_config["student_access"] = saved["student_access"]
+            store.review(request_id, decision, str(session.get("username") or "staff"))
+            logger.info("Student access request %s for %s %s by %s", request_id,
+                        record["username"], decision, session.get("username", "staff"))
+        return jsonify({"ok": True, "username": record["username"],
+                        "message": "Access approved" if decision == "approved" else "Request declined"})
+
     @app.route(prefix + "/api/student-access/config", methods=["GET"])
     @app.route("/api/student-access/config", methods=["GET"])
     @admin_required
@@ -3016,10 +3098,9 @@ def create_app(farm_manager, job_queue, camera_manager=None, admin_api_key=None,
 
         config_path = os.environ.get("FARM_CONFIG", "config/config.yaml")
         try:
-            file_config = load_yaml_config(config_path)
-            file_config["student_access"] = access
-            save_yaml_config(config_path, file_config)
-            app_config["student_access"] = access
+            with access_request_lock:
+                update_config(config_path, lambda file_config: file_config.update(student_access=access))
+                app_config["student_access"] = access
             return jsonify({"ok": True, "message": "Student access lists saved"})
         except Exception as e:
             logger.error(f"Failed to save student access config: {e}")

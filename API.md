@@ -893,12 +893,22 @@ Admin only.
 
 ## Student Print Access
 
-Admin only. Staff can always print. Students must match the allowlist by username or display name, and the ban list wins if a name appears in both lists.
+Access-list configuration is staff/admin only. Staff can always print. Students must match the allowlist by username or display name, and the ban list wins if a name appears in both lists.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/student-access/config` | Get student allowlist and ban list |
 | POST | `/api/student-access/config` | Save student allowlist and ban list |
+| GET | `/api/student-access/requests` | Staff see pending requests; students see only their own request and current access |
+| POST | `/api/student-access/requests` | Signed-in students request print access for their own account |
+| POST | `/api/student-access/requests/<id>/review` | Staff browser session approves or declines a pending request |
+
+The request body is ignored when submitting: username and display name come
+from the signed-in session. Repeated submissions keep one pending request.
+Review accepts `{"decision":"approved"}` or `{"decision":"declined"}`.
+Approval persists the username in the allowlist and records who reviewed it;
+the ban list takes priority. API keys cannot approve requests. Pending requests
+are stored separately from jobs and survive automatic queue cleanup.
 
 **Save Body:**
 ```json

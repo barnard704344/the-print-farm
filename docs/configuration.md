@@ -7,10 +7,20 @@ The admin Settings page is split into four remembered categories:
 - **Access** — Login, Active Directory Configuration, and Student Print Access.
 - **Printers & Network** — Printer Pool and Network Discovery.
 - **Integrations** — Obico, Spoolman, and Notifications.
-- **System** — Display Preferences and Software Update.
+- **System** — System Preferences and Software Update.
 
 The last selected category is stored in the browser. The sections below use
 the full navigation path so they match the dashboard.
+
+## Student Access Requests
+
+Students without print permission can click **Request access** in the dashboard.
+Logged-in staff see a pending-request banner on every tab, with **Approve** and
+**Decline** actions. Approval automatically saves the student's signed-in
+username to the allowlist; their open dashboard unlocks within 10 seconds,
+without another login. Staff use the app's existing staff role. The ban list
+still takes priority, and banned students must speak to staff rather than
+requesting access. Pending requests survive restarts and job queue cleanup.
 
 ## Login and Single-User Mode
 

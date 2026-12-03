@@ -50,6 +50,15 @@ def save_config(path, config):
             raise
 
 
+def update_config(path, update):
+    """Apply a read/modify/write operation under one configuration lock."""
+    with _CONFIG_LOCK:
+        config = load_config(path)
+        update(config)
+        save_config(path, config)
+        return config
+
+
 def migrate_api_keys(config):
     """Split the legacy shared key into restricted Orca and admin credentials.
 

@@ -2409,6 +2409,13 @@
     </div>
 
     <div class="main">
+        <section id="accessRequestsPanel" style="display:none; margin-bottom:20px; padding:16px; border:1px solid var(--warning); border-radius:10px; background:var(--card);" aria-label="Student access requests">
+            <details open>
+                <summary id="accessRequestsCount" role="status" aria-live="polite" style="cursor:pointer; font-weight:600;"></summary>
+                <div id="accessRequestsList" style="margin-top:12px;"></div>
+            </details>
+        </section>
+        <div id="printAccessNotice" role="status" aria-live="polite" style="display:none; margin:12px 0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--card); color:var(--text-muted); font-size:13px;"></div>
         <!-- Printers Tab -->
         <div class="tab-content active" id="tab-printers">
             <div class="printers-toolbar">
@@ -2431,7 +2438,6 @@
                 <p>Drag &amp; drop files here or click to browse</p>
                 <input type="file" id="fileInput" accept=".gcode,.3mf" style="display:none" multiple>
             </div>
-            <div id="printAccessNotice" style="display:none; margin:12px 0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--card); color:var(--text-muted); font-size:13px;"></div>
 
             <div class="queue-subtabs" role="tablist" aria-label="Job queue views">
                 <button type="button" class="queue-subtab admin-only" id="queueSubtabQueued"
@@ -4137,6 +4143,11 @@
         let userName = '';
         let printAllowed = false;
         let printDeniedReason = '';
+        let canRequestAccess = false;
+        let studentAccessRequest = null;
+        let accessRefreshInFlight = false;
+        let lastAccessRequestsKey = '';
+        let accessRequestSubmitting = false;
         let adEnabled = false;
         let hasLocalUsers = false;
         let jobQueueView = 'history';
@@ -4168,6 +4179,7 @@
                 queueOperator = data.queue_operator === true;
                 printAllowed = data.print_allowed === true;
                 printDeniedReason = data.print_denied_reason || '';
+                canRequestAccess = data.can_request_access === true;
                 adEnabled = data.ad_enabled === true;
                 hasLocalUsers = data.has_local_users === true;
             } catch (e) {
@@ -4177,6 +4189,7 @@
                 queueOperator = false;
                 printAllowed = false;
                 printDeniedReason = '';
+                canRequestAccess = false;
             }
             updateAuthUI();
         }
@@ -4221,6 +4234,12 @@
             populateOrcaPrinterTable();
             // Re-render printers and jobs to show/hide controls
             updatePrintAccessUI();
+            if (!isAuthenticated) {
+                studentAccessRequest = null;
+                lastAccessRequestsKey = '';
+                document.getElementById('accessRequestsPanel').style.display = 'none';
+            }
+            refreshAccessRequests();
             lastPrinterNames = [];  // Force full rebuild
             await refreshPrinters();
             // Fetch spool assignments after the card rebuild so the cache
@@ -4328,9 +4347,114 @@
             if (!isAuthenticated) {
                 notice.textContent = 'Log in to upload and print jobs.';
             } else {
-                notice.textContent = printDeniedReason || 'Student print access has not been approved.';
+                const pending = canRequestAccess && studentAccessRequest?.status === 'pending';
+                const declined = canRequestAccess && studentAccessRequest?.status === 'declined';
+                const message = pending ? 'Your access request is waiting for staff approval.'
+                    : declined ? 'Your access request was declined. Speak to a staff member if you need help.'
+                    : (printDeniedReason || 'Student print access has not been approved.');
+                notice.innerHTML = `<span>${escapeHtml(message)}</span>`
+                    + (userRole === 'student' && canRequestAccess && !pending
+                        ? ` <button class="btn btn-primary" onclick="requestStudentAccess()" ${accessRequestSubmitting ? 'disabled' : ''}>${accessRequestSubmitting ? 'Sending…' : 'Request access'}</button>` : '');
             }
         }
+
+        async function refreshAccessRequests() {
+            const panel = document.getElementById('accessRequestsPanel');
+            if (!isAuthenticated || (!isAdmin && userRole !== 'student')) {
+                panel.style.display = 'none';
+                return;
+            }
+            if (accessRefreshInFlight) return;
+            const identity = userName;
+            const staff = isAdmin;
+            accessRefreshInFlight = true;
+            try {
+                const response = await fetch(BASE + '/api/student-access/requests');
+                if (!response.ok) return;
+                const data = await response.json();
+                if (!isAuthenticated || userName !== identity || isAdmin !== staff) return;
+                if (staff) {
+                    const requests = data.requests || [];
+                    panel.style.display = requests.length ? '' : 'none';
+                    document.getElementById('accessRequestsCount').textContent = `${requests.length} student access request${requests.length === 1 ? '' : 's'} awaiting approval`;
+                    const key = JSON.stringify(requests);
+                    if (key !== lastAccessRequestsKey) {
+                        lastAccessRequestsKey = key;
+                        document.getElementById('accessRequestsList').innerHTML = requests.map(item => `
+                            <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:10px 0; border-top:1px solid var(--border);">
+                                <div style="flex:1; min-width:180px;"><strong>${escapeHtml(item.display_name)}</strong> <span style="color:var(--text-muted);">(${escapeHtml(item.username)})</span><br><small>Requested ${escapeHtml(formatDate(item.requested_at))}</small></div>
+                                <button class="btn btn-success" onclick="reviewStudentAccess(${Number(item.id)}, 'approved', this)">Approve</button>
+                                <button class="btn" onclick="reviewStudentAccess(${Number(item.id)}, 'declined', this)">Decline</button>
+                            </div>`).join('');
+                    }
+                } else {
+                    panel.style.display = 'none';
+                    studentAccessRequest = data.request || null;
+                    canRequestAccess = data.can_request === true;
+                    if (printAllowed !== (data.print_allowed === true)) {
+                        await checkAuth();
+                        if (data.print_allowed) showToast('Your print access has been approved.', 'success');
+                    }
+                    updatePrintAccessUI();
+                }
+            } catch (_) {
+                // Keep the last known request state until the next poll.
+            } finally {
+                accessRefreshInFlight = false;
+            }
+        }
+
+        async function requestStudentAccess() {
+            if (accessRequestSubmitting) return;
+            const identity = userName;
+            accessRequestSubmitting = true;
+            updatePrintAccessUI();
+            try {
+                const result = await apiPost(BASE + '/api/student-access/requests');
+                if (!isAuthenticated || userName !== identity || userRole !== 'student') return;
+                if (!result.ok) {
+                    showToast(result.message || 'Could not request access', 'error');
+                    return;
+                }
+                studentAccessRequest = result.request || null;
+                showToast('Access requested. Staff can now review your request.', 'success');
+                await refreshAccessRequests();
+            } catch (_) {
+                showToast('Could not send your access request. Please try again.', 'error');
+            } finally {
+                accessRequestSubmitting = false;
+                updatePrintAccessUI();
+            }
+        }
+
+        async function reviewStudentAccess(id, decision, button) {
+            button.disabled = true;
+            try {
+                const result = await apiPost(`${BASE}/api/student-access/requests/${id}/review`, {decision});
+                if (!result.ok) {
+                    showToast(result.message || 'Could not review access request', 'error');
+                } else {
+                    showToast(result.message, 'success');
+                    if (decision === 'approved') {
+                        const list = document.getElementById('studentAllowlist');
+                        const entries = parseAccessList(list.value);
+                        if (!entries.some(name => name.toLowerCase() === result.username.toLowerCase())) {
+                            list.value = [...entries, result.username].join('\n');
+                        }
+                    }
+                }
+                await refreshAccessRequests();
+            } catch (_) {
+                showToast('Could not review the access request. Please try again.', 'error');
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        setInterval(refreshAccessRequests, 10000);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) refreshAccessRequests();
+        });
 
         // ── AD Settings ──────────────────────────────────────
         async function loadADConfig() {
