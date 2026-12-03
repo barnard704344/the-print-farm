@@ -438,12 +438,23 @@ class JobQueue:
         with self._lock:
             conn = self._get_conn()
             try:
+                conn.execute("BEGIN IMMEDIATE")
+                expired = """SELECT id FROM jobs
+                    WHERE status IN ('queued', 'completed', 'failed', 'cancelled')
+                      AND julianday(CASE WHEN status = 'queued' THEN created_at
+                          ELSE COALESCE(NULLIF(completed_at, ''), created_at) END)
+                          < julianday(?)"""
+                # Older installations retain a child history table with a
+                # restrictive foreign key. Remove only expired jobs' history
+                # in the same transaction before removing their queue records.
+                if conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_history'"
+                ).fetchone():
+                    conn.execute(
+                        "DELETE FROM job_history WHERE job_id IN (" + expired + ")", (cutoff,)
+                    )
                 result = conn.execute(
-                    """DELETE FROM jobs
-                       WHERE status IN ('queued', 'completed', 'failed', 'cancelled')
-                         AND julianday(CASE WHEN status = 'queued' THEN created_at
-                             ELSE COALESCE(NULLIF(completed_at, ''), created_at) END)
-                             < julianday(?)""",
+                    "DELETE FROM jobs WHERE id IN (" + expired + ")",
                     (cutoff,),
                 )
                 conn.commit()

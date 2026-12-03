@@ -50,6 +50,27 @@ class JobRetentionTests(unittest.TestCase):
         self.assertEqual(self.queue.clear_expired_jobs(0, self.now), 0)
         self.assertIsNotNone(self.queue.get_job(job_id))
 
+    def test_legacy_linked_history_does_not_block_cleanup(self):
+        expired = self.job('completed', 30, 8)
+        queued = self.job('queued', 30)
+        recent = self.job('completed', 30, 1)
+        active = self.job('printing', 30)
+        with self.queue._get_conn() as conn:
+            conn.execute('''CREATE TABLE job_history (
+                id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL,
+                FOREIGN KEY (job_id) REFERENCES jobs(id))''')
+            conn.executemany('INSERT INTO job_history(job_id) VALUES (?)',
+                             [(job_id,) for job_id in (expired, queued, recent, active)])
+        self.assertEqual(self.queue.clear_expired_jobs(7, self.now), 2)
+        with self.queue._get_conn() as conn:
+            remaining = [row[0] for row in conn.execute('SELECT job_id FROM job_history ORDER BY job_id')]
+            self.assertEqual(remaining, [recent, active])
+            self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
+        self.assertIsNone(self.queue.get_job(expired))
+        self.assertIsNone(self.queue.get_job(queued))
+        self.assertIsNotNone(self.queue.get_job(recent))
+        self.assertIsNotNone(self.queue.get_job(active))
+
     def test_legacy_finished_jobs_use_created_date(self):
         self.job('completed', 30)
         self.assertEqual(self.queue.clear_expired_jobs(7, self.now), 1)
