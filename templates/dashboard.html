@@ -6190,6 +6190,9 @@
             const scoreLabel = score != null ? `${score}%` : '—';
             const printName = o.current_print ? (o.current_print.filename || `#${o.current_print.id || ''}`) : '';
             const alert = o.alert;
+            const printerStatus = String(p.status || '').toUpperCase();
+            const printIsActive = ['RUNNING', 'PAUSED', 'PAUSE_FILAMENT'].includes(printerStatus);
+            const activeAlert = alert && o.current_print && alert.id === o.current_print.id && printIsActive;
             const printInfo = printName && (!alert || alert.id !== o.current_print.id)
                 ? `<dt>Current print</dt><dd>${escapeHtml(printName)}</dd>` : '';
             const feedback = alert && alert.alert_overwrite;
@@ -6197,9 +6200,9 @@
             const feedbackLabel = feedback === 'FAILED' ? 'Confirmed failure' : feedback === 'NOT_FAILED' ? 'False alarm · print is OK' : '';
             const alertTone = feedback === 'FAILED' ? 'obico-alert-failed' : feedback === 'NOT_FAILED' ? 'obico-alert-ok' : '';
             const editing = alert && obicoFeedbackEditing.has(name + ':' + alert.id);
-            const changeFeedback = isAdmin && alert && Number.isInteger(alert.id) && feedbackLabel && !editing && !pending;
+            const changeFeedback = isAdmin && activeAlert && Number.isInteger(alert.id) && feedbackLabel && !editing && !pending;
             const feedbackButtons = changeFeedback ? `
-                <button class="obico-feedback-change" onclick="toggleObicoFeedback(${escapeHtml(JSON.stringify(name))}, ${alert.id})">Change feedback</button>` : isAdmin && alert && Number.isInteger(alert.id) ? `
+                <button class="obico-feedback-change" onclick="toggleObicoFeedback(${escapeHtml(JSON.stringify(name))}, ${alert.id})">Change feedback</button>` : isAdmin && activeAlert && Number.isInteger(alert.id) ? `
                 <div class="obico-feedback-actions">
                     <button class="btn btn-sm" ${pending ? 'disabled' : ''} onclick="sendObicoFeedback(${escapeHtml(JSON.stringify(name))}, ${alert.id}, 'FAILED')">Yes, it’s a failure</button>
                     <button class="btn btn-sm" ${pending ? 'disabled' : ''} onclick="sendObicoFeedback(${escapeHtml(JSON.stringify(name))}, ${alert.id}, 'NOT_FAILED')">No, print is OK</button>

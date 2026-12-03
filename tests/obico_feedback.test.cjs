@@ -16,7 +16,8 @@ function harness(overrides = {}) {
     return {context, messages};
 }
 const alert = {id: 69, filename: 'dog', alerted_at: '2026-12-03T02:19:36Z', alert_overwrite: null};
-const printer = extra => ({obico: {connected: true, watching: true, normalized_p: .7, alert, ...extra}});
+const printer = extra => ({status: 'RUNNING', obico: {connected: true, watching: true, normalized_p: .7,
+    current_print: {id: 69, filename: 'dog'}, alert, ...extra}});
 test('alert offers both feedback choices to staff, with exact print identity', () => {
     const {context} = harness();
     const html = context.renderObicoSection('P1S-02', printer());
@@ -29,13 +30,19 @@ test('students and printers without alerts do not get feedback buttons', () => {
     assert.doesNotMatch(harness({isAdmin: false}).context.renderObicoSection('P', printer()), /<button/);
     assert.doesNotMatch(harness().context.renderObicoSection('P', printer({alert: null})), /<button/);
 });
-test('ended print alerts show saved verdict and unknown likelihood', () => {
+test('ended print alerts show saved verdict without feedback controls', () => {
     const html = harness().context.renderObicoSection('P', printer({current_print: null, normalized_p: null,
         alert: {...alert, alert_overwrite: 'NOT_FAILED'}}));
     assert.match(html, /False alarm · print is OK/);
     assert.match(html, /obico-score-value">—</);
-    assert.match(html, /Change feedback/);
-    assert.doesNotMatch(html, /Yes, it’s a failure|No, print is OK/);
+    assert.doesNotMatch(html, /Change feedback|Yes, it’s a failure|No, print is OK/);
+});
+test('feedback controls disappear as soon as the farm printer finishes', () => {
+    const html = harness().context.renderObicoSection('P', {
+        ...printer(), status: 'FINISH',
+    });
+    assert.match(html, /Possible print failure/);
+    assert.doesNotMatch(html, /Change feedback|Yes, it’s a failure|No, print is OK/);
 });
 test('saved verdict choices appear only when editing and Cancel restores the summary', async () => {
     const {context} = harness();
